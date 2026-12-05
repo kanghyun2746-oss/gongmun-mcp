@@ -1,0 +1,84 @@
+"""공문 통역사 MCP 서버(Streamable HTTP). gongmun 엔진을 도구 6개로 노출한다.
+
+실행: .venv/Scripts/python server.py  (기본 0.0.0.0:8000, 경로 /mcp)
+빌더 사양(12/4 공개)에 따라 배포 방식만 바꾸고 도구 이름·설명·결과 형식은 유지한다(기획서와 일치).
+"""
+from __future__ import annotations
+
+import os
+
+from mcp.server.fastmcp import FastMCP
+
+import gongmun
+
+mcp = FastMCP(
+    "공문 통역사",
+    instructions=(
+        "공문서·보도자료를 법정 서식 규칙과 국립국어원 '다듬은 말'로 검수하는 도구입니다. "
+        "도구의 결과는 규칙으로 계산되어 같은 문서엔 늘 같은 결과가 나옵니다. 답하는 순서를 지키세요: "
+        "① check_official_document를 썼으면 result_table_markdown을, fix_official_document를 썼으면 fixed_text를(코드 블록으로), explain_received_notice를 썼으면 todo_card_markdown을 "
+        "고치거나 줄이지 말고 맨 먼저 그대로 보여 줍니다(표를 먼저, 설명은 그 뒤에만). "
+        "표 안의 근거 조문 번호(①②③④⑤ 같은 항 번호 포함)·원문·고친 표현은 한 글자도 바꾸지 말고 도구 결과의 값을 그대로 복사해 인용합니다. "
+        "설명에서 조문이나 고친 문장을 다시 말할 때도 도구 결과의 값을 그대로 옮기고, 기억으로 다시 쓰지 않습니다. "
+        "고친 문서가 필요하면 직접 옮겨 적지 말고 fix_official_document의 fixed_text(고친 문서 전문)를 그대로 보여 줍니다. "
+        "② 그다음 꼭 필요한 설명만 짧게 덧붙입니다. "
+        "③ needs_human_review에 남은 항목(금액 불일치·단계 건너뜀·쉬운 말 등)은 사용자가 따로 요청하기 전에는 직접 고쳐 넣지 말고 목록으로만 보여 줍니다. "
+        "④ 도구 결과에 없는 규칙 위반·날짜·금액을 지어내지 않습니다. 문체·내용처럼 도구가 보지 않는 의견은 "
+        "'AI 의견(참고)'이라고 따로 표시합니다. "
+        "보안 안내: 보도자료·안내문·고지서·가정통신문처럼 공개할(공개된) 문서만 넣도록 안내하고, 비공개·개인정보 문서는 넣지 말라고 알려 주세요. "
+        "이 서버는 입력한 문서를 저장하지 않습니다."
+    ),
+    stateless_http=True,
+    host=os.environ.get("HOST", "0.0.0.0"),
+    port=int(os.environ.get("PORT", "8000")),
+)
+
+
+@mcp.tool()
+def check_official_document(text: str, kind: str = "공문", strict: bool = False) -> dict:
+    """공문·보도자료 초안을 검사합니다. 날짜·시각 표기, 항목 기호 순서(1.→가.→1)…), 금액 한글 병기,
+    '끝' 표시, 붙임 수량, 한글 풀이 없는 로마자 약어, 국립국어원 다듬은 말 대상 외국어를 찾아
+    줄 번호·원문·고칠 말·근거(조문/사전 번호)·확신도와 서식·쉬운 말 점수를 돌려줍니다.
+    결과의 result_table_markdown을 먼저 그대로 보여 주세요(조문 번호·고친 표현은 한 글자도 바꾸지 말고 그대로 인용).
+    kind: '공문'(기안문·시행문, 기본값) | '보도자료' | '일반'.
+    strict: True면 AI·IT·SNS처럼 널리 쓰는 약어도 '제안'으로 지적(국어원 평가 기준에 맞춰 엄격하게)."""
+    return gongmun.check_document(text, kind, strict)
+
+
+@mcp.tool()
+def fix_official_document(text: str, kind: str = "공문") -> dict:
+    """확신도 높은 서식 위반(날짜·시각·항목 순서·금액 한글 병기·'끝')만 자동으로 고친 문서를 돌려주고,
+    사람이 확인해야 할 것(쉬운 말 바꾸기, 약어 풀이, 금액 불일치, 붙임 수량 등)은 needs_human_review 목록으로 따로 줍니다.
+    fixed_text를 고치지 말고 그대로 보여 주고, needs_human_review 항목은 사용자가 요청하기 전에는 반영하지 마세요."""
+    return gongmun.fix_document(text, kind)
+
+
+@mcp.tool()
+def explain_received_notice(text: str, base_date: str = "") -> dict:
+    """국민이 받은 공문·고지서·안내문을 쉽게 풀기 위한 자료를 돌려줍니다: 어려운 말 풀이표(다듬은 말),
+    할 일 카드(기한과 D-day, 금액, 준비 서류, 문의처). base_date는 'YYYY-MM-DD'(비우면 오늘, 한국 시간).
+    결과의 todo_card_markdown을 먼저 그대로 보여 주세요. 찾지 못한 항목은 '못 찾음'으로 나오며,
+    요약은 이 결과만 바탕으로 쓰세요."""
+    return gongmun.explain_received_notice(text, base_date or None)
+
+
+@mcp.tool()
+def find_plain_word(word: str) -> dict:
+    """외국어·어려운 말 하나를 국립국어원 '다듬은 말'에서 찾아 쉬운 우리말과 사전 번호를 돌려줍니다."""
+    return gongmun.find_plain_word(word)
+
+
+@mcp.tool()
+def format_amount(amount: int) -> str:
+    """금액을 공문서 법정 표기로 바꿉니다. 예: 113560 → 금113,560원(금일십일만삼천오백육십원)."""
+    return gongmun.format_amount(amount)
+
+
+@mcp.tool()
+def explain_rule(rule_id: str) -> dict:
+    """규칙 번호(예: ITEM-02, AMT-01)의 근거 조문 전문과 원문 주소를 돌려줍니다."""
+    return gongmun.explain_rule(rule_id)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="streamable-http")
