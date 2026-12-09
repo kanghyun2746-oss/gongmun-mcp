@@ -4,7 +4,15 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-from .words import check_latin, check_words
+from .words import ACCEPTED_LOANWORDS, check_latin, check_words
+
+# 받는 사람(국민)에게는 풀이가 오히려 낯선 일상 외래어 묶음(예: '모바일 앱'→'이동통신 앱'). 모든 낱말이
+# 일상 외래어면 받는 쪽 풀이에서 뺀다. 보내는 쪽 검사(check_official_document)는 그대로(2026-12-09 빌더 실측 반영).
+EVERYDAY_PARTS = ACCEPTED_LOANWORDS | {"앱"}
+
+
+def _everyday(word: str) -> bool:
+    return all(p in EVERYDAY_PARTS for p in word.split())
 
 RE_DATES = [
     re.compile(r"((?:19|20)\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?\.?"),
@@ -57,7 +65,7 @@ def _card_markdown(base, hard, deadlines, money, docs, contacts) -> str:
         lines.append("")
         lines.append("**어려운 말 풀이**")
         for h in hard:
-            lines.append(f"- {h['word']} → {h['easy']}")
+            lines.append(f"- {h['word']}: 국립국어원 다듬은 말 '{h['easy']}'")
     return "\n".join(lines)
 
 
@@ -66,7 +74,7 @@ def explain_received_notice(text: str, base_date: str | None = None) -> dict:
     hard = []
     seen = set()
     for f in check_words(text) + check_latin(text):
-        if f.original in seen:
+        if f.original in seen or _everyday(f.original):
             continue
         seen.add(f.original)
         hard.append({"word": f.original, "easy": f.suggestion, "where_line": f.line, "source": f.message})
@@ -88,7 +96,8 @@ def explain_received_notice(text: str, base_date: str | None = None) -> dict:
         "todo_card_markdown": card,
         "base_date": base.isoformat(),
         "deterministic_note": "아래 '어려운 말 풀이'와 '할 일 카드'는 규칙으로 뽑은 결과라 같은 문서·같은 기준일이면 늘 같습니다. "
-                              "요약 문장은 이 결과만 바탕으로 쓰고, 여기에 없는 날짜·금액·자격 판단은 지어내지 마세요.",
+                              "요약 문장은 이 결과만 바탕으로 쓰고, 여기에 없는 날짜·금액·자격 판단은 지어내지 마세요. "
+                              "'어려운 말 풀이'는 낱말 뜻 안내이니 원문 문장에 다듬은 말을 끼워 넣어 다시 쓰지 마세요.",
         "hard_words": hard,
         "todo_card": {
             "deadlines": [d for d in deadlines if d["is_deadline"]] or "못 찾음",

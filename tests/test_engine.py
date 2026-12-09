@@ -91,3 +91,13 @@ def test_settled_loanword_is_reference_unless_strict():
     disp_s = {f["original"]: f["display"] for f in check_document(t, "보도자료", strict=True)["findings"]
               if f["rule_id"] == "WORD-01"}
     assert disp_s.get("플랫폼") == "제안"
+
+
+def test_notice_skips_everyday_loanwords_and_keeps_hard_words():
+    from gongmun import explain_received_notice
+    text = "모바일 앱으로 예약하시면 원스톱 접수 창구에서 바로 검진받을 수 있습니다."
+    res = explain_received_notice(text, "2026-12-15")
+    words = [h["word"] for h in res["hard_words"]]
+    assert "모바일 앱" not in words
+    assert "원스톱" in words
+    assert "- 원스톱: 국립국어원 다듬은 말 '한자리, 일괄'" in res["todo_card_markdown"]
