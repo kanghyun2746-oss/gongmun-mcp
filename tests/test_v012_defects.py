@@ -44,7 +44,7 @@ def displays(result):
 
 
 def test_engine_version_is_012():
-    assert ENGINE_VERSION == "0.1.2"
+    assert ENGINE_VERSION == "0.1.3"
 
 
 # ---------------------------------------------------------------- a. 연도 추정
@@ -401,3 +401,119 @@ def test_midnight_am_zero_is_valid_time():
 def test_bullet_then_new_numbering_under_heading_still_restarts():
     doc = "□ 추진 배경\n 1. 가\n 2. 나\n□ 추진 내용\n 1. 다\n 2. 라  끝."
     assert not by_rule(check_document(doc, "공문"), "ITEM-02")
+
+
+# ---------------------------------------------------------------- 실제 공개 가정통신문·안내문 12건 손 검수(2026-12-10)
+def test_start_with_time_then_buteo_is_not_deadline():
+    doc = ("청년월세 지원 서비스를 2026년 3월 30일(월) 09시부터 복지로에서 온라인으로 신청하실 수 있습니다.\n"
+           "신청기간\n2026년 3월 30일(월) 09시 ~ 2026년 5월 29일(금) 16시\n")
+    card = explain_received_notice(doc, "2026-03-20")["todo_card_markdown"]
+    when = [ln for ln in card.splitlines() if ln.startswith("- 언제까지")][0]
+    assert "2026-05-29" in when and "2026-03-30" not in when
+
+
+def test_deadline_under_heading_line_is_found():
+    doc = "신청서 접수\n★ 2026년 2월 25일(수, 14:00 ~) - 3월 4일(수, ~ 10:00)\n"
+    card = explain_received_notice(doc, "2026-02-24")["todo_card_markdown"]
+    when = [ln for ln in card.splitlines() if ln.startswith("- 언제까지")][0]
+    assert "2026-03-04" in when and "2026-02-25" not in when
+
+
+def test_other_dates_are_shown_on_card():
+    doc = "신입생 예비소집일\n-일시: 2026.12.28.(월) 14:00~\n신입생 입학식\n-일시: 2027.03.02.(화)10:00~\n"
+    card = explain_received_notice(doc, "2026-12-09")["todo_card_markdown"]
+    assert "2026-12-28" in card and "2027-03-02" in card
+
+
+@pytest.mark.parametrize("doc,word", [("문자로 수신된 코디마스터 링크 접속 후 신청", "링크"),
+                                      ("우유 급식비 납부에 대하여 다음과 같이 안내합니다.", "대하여")])
+def test_notice_does_not_gloss_homographs(doc, word):
+    r = explain_received_notice(doc, "2026-12-10")
+    assert word not in [h["word"] for h in r["hard_words"]]
+
+
+def test_yearless_range_start_is_not_after_its_end():
+    r = explain_received_notice("검진기간 : 매년 1.1. ~ 12.31.까지", "2026-12-10")
+    dates = {d["date"]: d for d in r["todo_card"]["other_dates"]}
+    assert "2026-01-01" in dates and "2027-01-01" not in dates
+
+
+def test_money_lines_are_capped():
+    doc = "\n".join(f"{i}번 항목 {i},000원" for i in range(1, 20))
+    card = explain_received_notice(doc, "2026-12-10")["todo_card_markdown"]
+    money = [ln for ln in card.splitlines() if ln.startswith("- 얼마")][0]
+    assert money.count("「") <= 6 and "외 13줄" in money
+
+
+def test_yearless_range_end_follows_start_year():
+    doc = "온라인 신청기간\n① 에너지바우처 : 2026. 6. 15.(월) ~ 12. 31.(목)\n"
+    card = explain_received_notice(doc, "2026-06-11")["todo_card_markdown"]
+    when = [ln for ln in card.splitlines() if ln.startswith("- 언제까지")][0]
+    assert "2026-12-31" in when and "2025-12-31" not in when
+
+
+def test_year_range_is_not_a_phone_number():
+    doc = "<2026-2027절기 인플루엔자(독감) 무료 예방접종을 실시합니다.>\n○문의: 보건소 ☎031-790-6575\n"
+    contacts = explain_received_notice(doc, "2026-09-16")["todo_card"]["contacts"]
+    assert len(contacts) == 1 and "031-790-6575" in contacts[0]
+
+
+def test_person_in_charge_without_contact_is_not_contact():
+    doc = "ㅇ (소년소녀가정) 업무 담당자의 사실 확인서 등\n○ 통합 상담센터 ☎ 1600-3190\n"
+    contacts = explain_received_notice(doc, "2026-06-11")["todo_card"]["contacts"]
+    assert contacts == ["○ 통합 상담센터 ☎ 1600-3190"]
+
+
+def test_bullets_after_a_sentence_are_not_documents_and_no_duplicates():
+    doc = ("준비물을 지참하시어 방문하시기 바랍니다.\n○접종백신: 인플루엔자 3가백신\n"
+           "○준비물\n- 어린이: 보호자 신분증, 아기수첩\n- 60-64세: 주민등록등본 및 신분증\n")
+    docs = explain_received_notice(doc, "2026-09-16")["todo_card"]["documents_to_prepare"]
+    assert not any("접종백신" in d for d in docs)
+    assert len(docs) == len(set(docs))
+    assert any("아기수첩" in d for d in docs) and any("주민등록등본" in d for d in docs)
+
+
+def test_hard_word_gloss_has_no_double_spaces():
+    r = explain_received_notice("만 6세 미만의 미취학 아동은 신청할 수 있습니다.", "2026-06-11")
+    assert all("  " not in h["easy"] for h in r["hard_words"])
+
+
+def test_range_start_year_applies_only_to_its_own_end():
+    doc = "검진기간 : 매년 1.1. ~ 12.31. (확진검사는 다음연도 3.31.까지)"
+    r = explain_received_notice(doc, "2026-12-10")
+    dates = [d["date"] for d in r["todo_card"]["deadlines"]] + [d["date"] for d in r["todo_card"]["other_dates"]]
+    assert "2026-03-31" not in dates and "2027-03-31" in dates
+
+
+def test_payment_ars_line_is_not_contact():
+    doc = "납부방법은 위택스(www.wetax.go.kr), ARS자동응답시스템(☏142211)으로도 가능합니다.\n◇ 문의처:밀양시청 세무과(☏055-359-5124~5)\n"
+    contacts = explain_received_notice(doc, "2026-08-05")["todo_card"]["contacts"]
+    assert contacts == ["◇ 문의처:밀양시청 세무과(☏055-359-5124~5)"]
+
+
+def test_two_ranges_on_one_line_each_use_their_own_start():
+    doc = "신청기간: 2026. 11. 2. ~ 1. 5. / 2026. 6. 1. ~ 8. 31.까지"
+    r = explain_received_notice(doc, "2026-10-01")
+    dates = [d["date"] for d in r["todo_card"]["deadlines"]] + [d["date"] for d in r["todo_card"]["other_dates"]]
+    assert "2027-01-05" in dates and "2026-08-31" in dates
+
+
+def test_start_closed_by_full_date_is_not_reused():
+    doc = "지난 학기: 2025. 3. 2. ~ 2026. 2. 28. 겨울 캠프 12. 30."
+    r = explain_received_notice(doc, "2026-12-20")
+    due = r["todo_card"]["deadlines"]
+    dates = [d["date"] for d in r["todo_card"]["other_dates"]] + ([d["date"] for d in due] if isinstance(due, list) else [])
+    assert "2026-12-30" in dates and "2025-12-30" not in dates
+
+
+def test_long_contact_line_keeps_full_phone_number():
+    doc = ("※ 문의사항이나 신청사항에 변동이 있을 시 늘봄실무사에게 하이톡으로 연락하시기 바랍니다.(하이톡 연결 안 될 경우, "
+           "늘봄지원실 직통전화 070-4789-1724 학기중 11:00~16:00)")
+    contacts = explain_received_notice(doc, "2026-12-02")["todo_card"]["contacts"]
+    assert any("070-4789-1724" in c for c in contacts)
+
+
+def test_long_money_line_keeps_the_amount():
+    doc = "가" * 90 + " 수강료는 1인당 35,000원입니다."
+    card = explain_received_notice(doc, "2026-12-02")["todo_card_markdown"]
+    assert "35,000원" in card

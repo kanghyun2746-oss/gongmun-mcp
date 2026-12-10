@@ -59,7 +59,7 @@ def fix_official_document(text: str, kind: str = "공문") -> dict:
 def explain_received_notice(text: str, base_date: str = "") -> dict:
     """국민이 받은 공문·고지서·안내문을 쉽게 풀기 위한 자료를 돌려줍니다: 어려운 말 풀이표(다듬은 말),
     할 일 카드(기한과 D-day, 금액이 든 원문 줄, 준비 서류, 문의처). base_date는 'YYYY-MM-DD'(2026/12/15·2026.12.15·20261215도 됨,
-    비우면 오늘 — 한국 시간). 연도 없는 날짜는 기준일에 가장 가까운 해로 보고 그렇게 밝힙니다.
+    비우면 오늘 — 한국 시간). 연도 없는 날짜는 기준일에 가장 가까운 해(범위의 끝날은 앞 시작일에 이어지는 해)로 보고 그렇게 밝힙니다.
     결과의 todo_card_markdown을 먼저 그대로 보여 주세요('연도 확인'·'없는 날짜' 같은 단서도 빼지 말고).
     찾지 못한 항목은 '못 찾음'으로 나오며, 요약은 이 결과만 바탕으로 쓰세요."""
     return gongmun.explain_received_notice(text, base_date or None)

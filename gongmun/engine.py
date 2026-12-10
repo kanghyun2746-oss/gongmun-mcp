@@ -7,7 +7,7 @@ from .format_rules import HIGH, LOW, MID, Finding, check_format
 from .rules_registry import RULES
 from .words import check_latin, check_words, dict_meta
 
-ENGINE_VERSION = "0.1.2"
+ENGINE_VERSION = "0.1.3"
 CHECK_RULES = {"DATE-04", "DATE-05", "TIME-02"}  # 달력에 없는 날짜·시각, 요일 불일치 → '확인 필요'(고치지 않음)
 TABLE_MAX_ROWS = 40
 FINDINGS_MAX = 100  # 도구 결과가 대화 창을 넘치지 않게(전체 건수는 표 요약 줄과 counts_by_rule에 있음)

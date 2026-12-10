@@ -3,6 +3,11 @@
 v0.1.2(독립 심사 v2 반영): 연도 없는 날짜는 기준일에 가장 가까운 해로 보고 '연도 추정'을 밝힌다(12월 고지서의
 '1월 31일까지'를 지난 날짜로 잘못 알리지 않음). 'OO부터'는 시작일. 달력에 없는 날짜는 '없는 날짜'로 알린다.
 영어 날짜(December 31, 2026)도 읽는다. 어려운 말 풀이는 국립국어원 다듬은 말과 이 도구 약어표에 있는 말만 싣는다.
+
+v0.1.3(실제 공개 가정통신문·안내문 12건 손 검수, 2026-12-10): '3월 30일(월) 09시부터'처럼 시각이 붙은 시작일,
+'신청기간' 같은 짧은 제목 줄 아래의 기한, '2026. 6. 15. ~ 12. 31.'처럼 연도 없는 끝날(시작일의 해를 따름)을 바로 읽는다.
+기한 표시 없는 날짜는 '다른 날짜'로 카드에 싣고, '2026-2027절기'를 전화번호로, '담당자의 확인서'를 문의처로 잡지 않는다.
+긴 줄을 줄일 때 잘린 전화번호·금액은 뒤에 붙인다. '링크'·'대하여'처럼 뜻이 갈리는 말은 풀지 않는다.
 """
 from __future__ import annotations
 
@@ -10,7 +15,7 @@ import datetime as dt
 import re
 
 from .format_rules import real_date
-from .words import ACCEPTED_LOANWORDS, BASE_ACRONYMS, check_latin, check_words
+from .words import SENSE_SPLIT, ACCEPTED_LOANWORDS, BASE_ACRONYMS, check_latin, check_words
 
 # 받는 사람(국민)에게는 풀이가 오히려 낯선 일상 외래어 묶음(예: '모바일 앱'→'이동통신 앱'). 모든 낱말이
 # 일상 외래어면 받는 쪽 풀이에서 뺀다. 보내는 쪽 검사(check_official_document)는 그대로(2026-12-09 빌더 실측 반영).
@@ -32,11 +37,34 @@ _MON_ALT = "|".join([m.capitalize() for m in _MONTHS] + ["Jan", "Feb", "Mar", "A
 RE_EN_MDY = re.compile(rf"\b({_MON_ALT})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s*((?:19|20)\d{{2}}))?", re.I)
 RE_EN_DMY = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({_MON_ALT})\.?,?\s+((?:19|20)\d{{2}})\b", re.I)
 DEADLINE_CUE = re.compile(r"까지|기한|마감|이내|납부|제출|신청|\b(?:by|until|due|deadline|no later than)\b", re.I)
-START_AFTER = re.compile(r"\s*(?:\([^)\n]{1,4}\))?\s*(?:부터|~|～|∼|-\s*\d|from\b)", re.I)
+# 시작일: 'X부터', 'X(월) 09시 ~ Y', 'X(수, 14:00 ~) - Y'처럼 뒤에 다른 날짜·시각이 이어지는 범위의 앞쪽.
+START_AFTER = re.compile(
+    r"\s*(?:\([^)\n]{1,15}\))?\s*(?:(?:오전|오후)?\s*\d{1,2}\s*(?:시(?:\s*\d{1,2}\s*분)?|:\d{2}))?\s*"
+    r"(?:부터|[~～∼\-–]\s*[\d'’]|from\b)", re.I)
+HEADING_MAX = 20  # '신청기간', '신청서 접수'처럼 다음 줄 날짜의 뜻을 정하는 짧은 제목 줄
 RE_MONEY = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)\s*(만\s*)?원")
 RE_PHONE = re.compile(r"(?<!\d)(0\d{1,2}-\d{3,4}-\d{4}|1\d{3}-\d{4}|\d{3,4}-\d{4})(?!\d)")
 DOC_CUE = re.compile(r"(제출\s*서류|구비\s*서류|준비물|필요\s*서류|지참)")
-CONTACT_CUE = re.compile(r"(문의|담당|연락처|☎)")
+CONTACT_CUE = re.compile(r"(문의|담당\s*[:：]|연락처|☎|상담\s*센터|콜\s*센터)")
+YEAR_RANGE = re.compile(r"^(?:19|20)\d{2}-(?:19|20)\d{2}$")  # '2026-2027절기'는 전화번호가 아님
+DOC_LIST_HEAD_MAX = 20  # 이 길이 이하의 단서 줄('○준비물', '제출 서류')만 아래 목록을 함께 싣는다
+
+
+LINE_CLIP = 80  # 카드에 옮기는 원문 줄 길이
+
+
+def _clip(line: str, keep: list[str]) -> str:
+    """원문 줄을 줄이되, 잘린 뒤쪽에 있던 전화번호·금액은 '… '뒤에 그대로 붙인다."""
+    head = line.strip()
+    if len(head) <= LINE_CLIP:
+        return head
+    cut = head[:LINE_CLIP]
+    lost = [k for k in dict.fromkeys(keep) if k not in cut]
+    return cut + (" … " + " / ".join(lost) if lost else "")
+
+
+def _has_phone(line: str) -> bool:
+    return any(not YEAR_RANGE.match(m.group(0)) for m in RE_PHONE.finditer(line))
 
 
 def _kst_today() -> dt.date:
@@ -67,6 +95,21 @@ def _nearest_year(base: dt.date, month: int, day: int) -> dt.date | None:
     return min(cands, key=lambda d: (abs((d - base).days), d < base))
 
 
+def _range_start_before_end(line: str, pos: int, base: dt.date, start: dt.date) -> dt.date:
+    """'1.1. ~ 12.31.'처럼 연도 없는 범위의 시작일이 끝날보다 뒤로 추정되면 한 해 앞으로 당긴다."""
+    cands = [m for m in (RE_FULL.search(line, pos), RE_MD.search(line, pos)) if m]
+    if not cands:
+        return start
+    nxt = min(cands, key=lambda m: m.start())
+    if nxt.re is RE_FULL:
+        end = real_date(int(nxt.group(1)), int(nxt.group(2)), int(nxt.group(3)))
+    else:
+        end = _nearest_year(base, int(nxt.group(1)), int(nxt.group(2)))
+    if end is not None and start > end:
+        return real_date(start.year - 1, start.month, start.day) or start
+    return start
+
+
 def _month_no(name: str) -> int:
     key = name.lower()[:3]
     return [m[:3] for m in _MONTHS].index(key) + 1
@@ -89,15 +132,24 @@ def _date_entry(line: str, end: int, cue: bool, base: dt.date, day: dt.date | No
 
 def _deadlines(text: str, base: dt.date) -> list[dict]:
     found: list[dict] = []
+    prev = ""
     for line in text.split("\n"):
-        cue = bool(DEADLINE_CUE.search(line))
+        # 이 줄에 단서가 없어도 바로 위 짧은 제목 줄('신청기간')에 있으면 그 기간의 날짜로 본다.
+        cue = bool(DEADLINE_CUE.search(line)) or (len(prev) <= HEADING_MAX and bool(DEADLINE_CUE.search(prev)))
+        if line.strip():
+            prev = line.strip()
         taken: list[tuple[int, int]] = []
 
         def free(s: int, e: int) -> bool:
             return all(e <= a or s >= b for a, b in taken)
 
+        starts: list[tuple[int, dt.date]] = []  # 이 줄의 범위 시작일(끝 위치, 날짜)
+
         for m in RE_FULL.finditer(line):
             taken.append(m.span())
+            starts = [st for st in starts if st[0] > m.start()]  # 연도 있는 끝날로 닫힌 범위의 시작일은 버림
+            if START_AFTER.match(line, m.end()) and (sd := real_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))):
+                starts.append((m.end(), sd))
             day = real_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
             found.append(_date_entry(line, m.end(), cue, base, day, m.group(0), False))
         for m in RE_EN_DMY.finditer(line):
@@ -120,11 +172,26 @@ def _deadlines(text: str, base: dt.date) -> list[dict]:
             taken.append(m.span())
             mo, d = int(m.group(1)), int(m.group(2))
             day = _nearest_year(base, mo, d)
+            before = [st for st in starts if st[0] <= m.start()]
+            prior = [before[-1][1]] if before else []
+            if before:
+                starts.remove(before[-1])  # 시작일은 바로 다음 날짜(그 범위의 끝날) 하나에만 쓴다
+            if day is not None and prior:  # '2026. 6. 15. ~ 12. 31.'의 끝날은 시작일의 해(넘어가면 다음 해)
+                day = real_date(prior[-1].year, mo, d) or day
+                if day < prior[-1]:
+                    day = real_date(prior[-1].year + 1, mo, d) or day
+            ranged = bool(prior)
+            if day is not None and START_AFTER.match(line, m.end()):
+                day = _range_start_before_end(line, m.end(), base, day)
+                starts.append((m.end(), day))
             if day is None:
                 if "월" in m.group(0):  # '13월 45일'처럼 글자로 쓴 없는 날짜만 알림('1. 2.' 같은 번호는 무시)
                     found.append(_date_entry(line, m.end(), cue, base, None, m.group(0), True))
                 continue
-            found.append(_date_entry(line, m.end(), cue, base, day, m.group(0), True))
+            entry = _date_entry(line, m.end(), cue, base, day, m.group(0), True)
+            if ranged and day is not None:
+                entry["note"] = f"연도가 없어 앞 시작일에 이어지는 {day.year}년으로 봄"
+            found.append(entry)
     # 같은 날짜는 한 번만(기한으로 잡힌 것을 남김)
     out: dict[str, dict] = {}
     for d in found:
@@ -144,13 +211,24 @@ def _date_label(d: dict) -> str:
     return f"{d['date']} (D-{d['d_day']})" if d["d_day"] >= 0 else f"{d['date']} (지남)"
 
 
-def _card_markdown(base, hard, deadlines, money_lines, docs, contacts) -> str:
+OTHER_DATES_MAX = 6
+MONEY_LINES_MAX = 6
+
+
+def _card_markdown(base, hard, deadlines, money_lines, docs, contacts, others=()) -> str:
     """AI 비서가 그대로 보여 줄 할 일 카드(결정적)."""
     def or_none(items):
         return items if items else ["못 찾음"]
     lines = [f"**할 일 카드** (기준일 {base.isoformat()})", ""]
     lines.append("- 언제까지: " + "; ".join(or_none([_date_label(d) for d in deadlines])))
-    lines.append("- 얼마(원문 줄 그대로): " + "; ".join(or_none([f"「{ln}」" for ln in money_lines])))
+    if others:  # 기한 표시는 없지만 문서에 나온 날짜(행사일·시작일 등)
+        shown = sorted(others, key=lambda d: d["date"])[:OTHER_DATES_MAX]
+        more = f" 외 {len(others) - len(shown)}개" if len(others) > len(shown) else ""
+        lines.append("- 다른 날짜(기한 표시 없음): " + "; ".join(
+            _date_label(d) + (" 시작" if d.get("role") == "시작일" else "") for d in shown) + more)
+    more = f" 외 {len(money_lines) - MONEY_LINES_MAX}줄" if len(money_lines) > MONEY_LINES_MAX else ""
+    lines.append("- 얼마(원문 줄 그대로): "
+                 + "; ".join(or_none([f"「{ln}」" for ln in money_lines[:MONEY_LINES_MAX]])) + more)
     lines.append("- 무엇을 준비: " + "; ".join(or_none(docs)))
     lines.append("- 어디에 묻나: " + "; ".join(or_none(contacts)))
     if hard:
@@ -165,10 +243,10 @@ def _hard_words(text: str) -> list[dict]:
     """국립국어원 다듬은 말(사전)과 이 도구 약어표에 있는 말만. 풀이를 모르는 약어·영어 낱말은 싣지 않는다."""
     hard, seen = [], set()
     for f in check_words(text):
-        if f.original in seen or _everyday(f.original):
+        if f.original in seen or _everyday(f.original) or f.original in SENSE_SPLIT:  # 뜻이 갈리는 말은 풀지 않음
             continue
         seen.add(f.original)
-        hard.append({"word": f.original, "easy": f.suggestion, "where_line": f.line, "source": f.message,
+        hard.append({"word": f.original, "easy": " ".join(f.suggestion.split()), "where_line": f.line, "source": f.message,
                      "label": "국립국어원 다듬은 말"})
     base_up = {k.upper(): v for k, v in BASE_ACRONYMS.items()}
     for f in check_latin(text):
@@ -195,21 +273,27 @@ def explain_received_notice(text: str, base_date: str | None = None) -> dict:
                 "limits": "텍스트로 붙여 넣은 내용만 읽습니다."}
     hard = _hard_words(text)
     lines = text.split("\n")
-    contacts = [ln.strip()[:80] for ln in lines if CONTACT_CUE.search(ln) or RE_PHONE.search(ln)]
+    contacts = [_clip(ln, [m.group(0) for m in RE_PHONE.finditer(ln) if not YEAR_RANGE.match(m.group(0))])
+                for ln in lines if CONTACT_CUE.search(ln) or _has_phone(ln)]
     docs = []
     for i, ln in enumerate(lines):
-        if DOC_CUE.search(ln):
-            docs.append(ln.strip()[:80])
-            for nxt in lines[i + 1:i + 6]:
-                if re.match(r"^\s*([-·ㆍ○□*]|\d+[.)]|[가-하][.)]|[①-⑳])", nxt):
-                    docs.append(nxt.strip()[:80])
-                elif nxt.strip():
-                    break
-    money = [{"text": m.group(0), "line": ln.strip()[:80]} for ln in lines for m in RE_MONEY.finditer(ln)]
+        if not DOC_CUE.search(ln):
+            continue
+        docs.append(ln.strip()[:80])
+        head = ln.strip()
+        if len(head) > DOC_LIST_HEAD_MAX and not head.endswith((":", "：")):
+            continue  # 문장 속 '지참하시어'는 아래 글머리 목록의 제목이 아님
+        for nxt in [x for x in lines[i + 1:] if x.strip()][:8]:
+            if not re.match(r"^\s*([-·ㆍ○□*ㅇ]|\d+[.)]|[가-하][.)]|[①-⑳])", nxt) or DOC_CUE.search(nxt):
+                break
+            docs.append(nxt.strip()[:80])
+    docs = list(dict.fromkeys(docs))
+    money = [{"text": m.group(0), "line": _clip(ln, [x.group(0) for x in RE_MONEY.finditer(ln)])}
+             for ln in lines for m in RE_MONEY.finditer(ln)]
     money_lines = list(dict.fromkeys(m["line"] for m in money))
     deadlines = _deadlines(text, base)
     due = [d for d in deadlines if d["is_deadline"]]
-    card = _card_markdown(base, hard, due, money_lines, docs, contacts)
+    card = _card_markdown(base, hard, due, money_lines, docs, contacts, [d for d in deadlines if not d["is_deadline"]])
     return {
         "todo_card_markdown": card,
         "base_date": base.isoformat(),
