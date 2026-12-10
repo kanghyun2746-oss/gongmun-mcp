@@ -39,6 +39,8 @@ def check_official_document(text: str, kind: str = "공문", strict: bool = Fals
     """공문·보도자료 초안을 검사합니다. 날짜·시각 표기, 항목 기호 순서(1.→가.→1)…), 금액 한글 병기,
     '끝' 표시, 붙임 수량, 한글 풀이 없는 로마자 약어, 국립국어원 다듬은 말 대상 외국어를 찾아
     줄 번호·원문·고칠 말·근거(조문/사전 번호)·확신도와 서식·쉬운 말 점수를 돌려줍니다.
+    표시: '위반'(법정 서식에 어긋남) · '확인 필요'(달력에 없는 날짜·시각, 날짜와 안 맞는 요일 — 고치지 않고 알림) ·
+    '제안'(쉬운 말) · '참고'(관행상 허용될 수 있어 표에서 뺌). 표는 앞 40건까지만 싣습니다.
     결과의 result_table_markdown을 먼저 그대로 보여 주세요(조문 번호·고친 표현은 한 글자도 바꾸지 말고 그대로 인용).
     kind: '공문'(기안문·시행문, 기본값) | '보도자료' | '일반'.
     strict: True면 AI·IT·SNS처럼 널리 쓰는 약어도 '제안'으로 지적(국어원 평가 기준에 맞춰 엄격하게)."""
@@ -56,9 +58,10 @@ def fix_official_document(text: str, kind: str = "공문") -> dict:
 @mcp.tool()
 def explain_received_notice(text: str, base_date: str = "") -> dict:
     """국민이 받은 공문·고지서·안내문을 쉽게 풀기 위한 자료를 돌려줍니다: 어려운 말 풀이표(다듬은 말),
-    할 일 카드(기한과 D-day, 금액, 준비 서류, 문의처). base_date는 'YYYY-MM-DD'(비우면 오늘, 한국 시간).
-    결과의 todo_card_markdown을 먼저 그대로 보여 주세요. 찾지 못한 항목은 '못 찾음'으로 나오며,
-    요약은 이 결과만 바탕으로 쓰세요."""
+    할 일 카드(기한과 D-day, 금액이 든 원문 줄, 준비 서류, 문의처). base_date는 'YYYY-MM-DD'(2026/12/15·2026.12.15·20261215도 됨,
+    비우면 오늘 — 한국 시간). 연도 없는 날짜는 기준일에 가장 가까운 해로 보고 그렇게 밝힙니다.
+    결과의 todo_card_markdown을 먼저 그대로 보여 주세요('연도 확인'·'없는 날짜' 같은 단서도 빼지 말고).
+    찾지 못한 항목은 '못 찾음'으로 나오며, 요약은 이 결과만 바탕으로 쓰세요."""
     return gongmun.explain_received_notice(text, base_date or None)
 
 
@@ -70,13 +73,14 @@ def find_plain_word(word: str) -> dict:
 
 @mcp.tool()
 def format_amount(amount: int) -> str:
-    """금액을 공문서 법정 표기로 바꿉니다. 예: 113560 → 금113,560원(금일십일만삼천오백육십원)."""
+    """금액을 공문서 법정 표기로 바꿉니다. 예: 113560 → 금113,560원(금일십일만삼천오백육십원).
+    0 이상 9,999,999,999,999,999(약 1경) 이하 정수만 받습니다."""
     return gongmun.format_amount(amount)
 
 
 @mcp.tool()
 def explain_rule(rule_id: str) -> dict:
-    """규칙 번호(예: ITEM-02, AMT-01)의 근거 조문 전문과 원문 주소를 돌려줍니다."""
+    """규칙 번호(예: ITEM-02, AMT-01)의 근거 조문(전문 또는 발췌 — 발췌는 표시함)과 국가법령정보센터 주소를 돌려줍니다."""
     return gongmun.explain_rule(rule_id)
 
 

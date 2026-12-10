@@ -28,7 +28,8 @@ ACCEPTED_LOANWORDS = {
 NATIVE_HOMOGRAPHS = {"다시", "사인", "가스", "보스", "모드", "코드", "라인", "타입", "포인트"}
 # 사전의 다듬은 말이 다른 뜻을 가리키거나(킥오프=축구 '먼저 차기') 전문 용어로 굳은 말(그래픽 처리 장치, 말라리아→학질)
 # → '낮음'(참고)으로만 표시. 실제 보도자료 20건 손 검수에서 확인(2026-12-01).
-SENSE_SPLIT = {"킥오프", "그래픽", "말라리아"}
+# 에이전트: 사전 뜻은 '대리점·대리상'이라 'AI 에이전트'와 다름(실제 보도자료 60건 손 검수, 2026-12-10).
+SENSE_SPLIT = {"킥오프", "그래픽", "말라리아", "에이전트"}
 # 다듬은 말에 없는 자주 쓰는 약어의 기본 풀이(출처: 이 도구 기본표, 기관 표기와 다를 수 있음 → '보통' 확신도).
 BASE_ACRONYMS = {
     "AI": "인공지능", "R&D": "연구 개발", "ESG": "환경·사회·지배 구조", "MOU": "업무 협약", "ICT": "정보 통신 기술",
@@ -58,7 +59,10 @@ def _strip_josa(token: str) -> str:
 
 
 def find_plain_word(word: str) -> dict:
+    if not word or not word.strip():
+        return {"word": word, "refined": None, "source": "찾을 낱말을 넣어 주세요(예: 로드맵)."}
     entries = load_dict()["entries"]
+    word = word.strip()
     key = word.replace(" ", "")
     e = entries.get(key) or entries.get(word.upper()) or entries.get(_strip_josa(key))
     if e is None and word.upper() in {k.upper() for k in BASE_ACRONYMS}:
@@ -80,7 +84,14 @@ def top_candidates(refined: str, k: int = 2) -> str:
 
 RE_EOJEOL = re.compile(r"[가-힣]+")
 OPEN_Q, CLOSE_Q = "‘“「｢『<《", "’”」｣』>》"
-NAME_SUFFIX = ("센터", "사업", "프로그램", "지원체계","위원회", "대회", "기구", "연구소", "닷컴", "협의회", "재단", "공사")
+NAME_SUFFIX = ("센터", "사업", "프로그램", "지원체계", "위원회", "대회", "기구", "연구소", "닷컴", "협의회", "재단", "공사",
+               "위크", "포럼", "박람회", "페스티벌", "축제")
+VERBISH_END = ("다", "고", "며", "해", "한", "하는", "된", "되는", "서", "니", "면", "게", "도록", "지만")
+RE_K_PREFIX = re.compile(r"(?<![A-Za-z])K\s?-\s*(?:[가-힣A-Za-z]+\s+)?$")
+
+
+def _bare_noun(tok: str) -> bool:
+    return _strip_josa(tok) == tok and not tok.endswith(VERBISH_END)
 
 
 def _name_context(text: str, s: int, e: int) -> bool:
@@ -96,11 +107,26 @@ def _name_context(text: str, s: int, e: int) -> bool:
     last_close = max(before.rfind(c) for c in CLOSE_Q)
     if last_open > last_close and any(c in after for c in CLOSE_Q):
         return True
+    if RE_K_PREFIX.search(before):  # 'K-조선 쇼케이스', 'K- 이니셔티브'처럼 K- 이름표가 붙은 이름
+        return True
     nxt = re.match(r"\s*([가-힣]+)", after)
     if not nxt:
         return False
     word = _strip_josa(nxt.group(1))
-    return word.endswith(NAME_SUFFIX) or word.startswith(NAME_SUFFIX)
+    if word.endswith(NAME_SUFFIX) or word.startswith(NAME_SUFFIX):
+        return True
+    # '글로벌 세이프 캠퍼스 프로그램'처럼 조사 없이 이어진 명사 묶음 끝(3어절 안)이 행사·사업 이름 꼬리면 이름 안으로 봄
+    if not re.match(r"\s", text[e:e + 1]):
+        return False
+    toks = re.findall(r"[가-힣]+|[^\s가-힣]+", after)[:4]
+    for tok in toks:
+        if not re.fullmatch(r"[가-힣]+", tok):
+            return False
+        if tok.endswith(NAME_SUFFIX) or _strip_josa(tok).endswith(NAME_SUFFIX):
+            return True
+        if not _bare_noun(tok):
+            return False
+    return False
 
 
 @lru_cache(maxsize=1)
@@ -186,15 +212,18 @@ def check_latin(text: str, strict: bool = False) -> list[Finding]:
         late_gloss = up in glossed  # 뒤에서야 풀이가 나옴
         if re.fullmatch(r"(.)\1+", up):  # OO, XX 같은 자리 표시
             continue
-        reported.add(up)  # 같은 약어는 처음 나온 곳 한 번만 지적
         e = entries.get(up)
         base = next((v for k, v in BASE_ACRONYMS.items() if k.upper() == up), None)
+        if not base and not e and re.search(r"[a-z]", tok):
+            continue  # 소문자가 든 낱말(Please, the, December)은 약어가 아니라 영어 낱말: 풀이 자리표시를 만들지 않음
+        reported.add(up)  # 같은 약어는 처음 나온 곳 한 번만 지적
         nxt = masked[m.end():m.end() + 4]
         prv = masked[max(0, m.start() - 2):m.start()]
         # 상호·등급처럼 바꿀 수 없는 이름일 가능성: 바로 한글이 붙음(SK텔레콤), 금융사 이름, 등급 표기(A·AA·AAA)
         proper = bool(re.match(r"\s?(텔레콤|이앤씨|증권|은행|생명|보험|연금|그룹|현대|카드|금융|전자|화학)", nxt)) \
             or (bool(re.match(r"[가-힣]", nxt)) and not re.match(r"(을|를|이|가|은|는|의|에|와|과|로|으로|도|만|등)", nxt)) \
-            or "·" in prv + nxt[:1] or bool(re.fullmatch(r"A{1,3}|B{1,3}|C{1,3}", up))
+            or "·" in prv + nxt[:1] or bool(re.fullmatch(r"A{1,3}|B{1,3}|C{1,3}", up)) \
+            or bool(re.match(r"[가-힣]", masked[m.start() - 1:m.start()]))  # '위기소통TF'처럼 한글 이름에 붙은 약어
         english_phrase = bool(re.search(r"[A-Za-z]\s?$", masked[max(0, m.start() - 2):m.start()])) \
             or bool(re.match(r"^\.?\s?[A-Za-z]", masked[m.end():m.end() + 3]))
         if base:

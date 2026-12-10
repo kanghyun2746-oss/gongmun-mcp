@@ -1,6 +1,7 @@
 """공문서 서식 규칙(날짜·시각·항목 기호·금액·끝·붙임). 정규식만 쓰므로 같은 입력에는 늘 같은 결과가 나온다."""
 from __future__ import annotations
 
+import datetime as dt
 import re
 from dataclasses import dataclass, asdict
 
@@ -72,7 +73,18 @@ def korean_to_amount(s: str) -> int | None:
     return total + group + num
 
 
+AMOUNT_MAX = 10**16 - 1  # 9,999조 9,999억 …: 한글 단위(조)로 읽을 수 있는 가장 큰 값
+
+
 def format_amount(n: int) -> str:
+    """금액을 법정 표기로. 0 이상 AMOUNT_MAX 이하 정수만 받는다(음수·초대형 값은 공문 금액이 아님)."""
+    if isinstance(n, bool) or not isinstance(n, int):
+        if isinstance(n, float) and n.is_integer():
+            n = int(n)
+        else:
+            raise ValueError(f"금액은 0 이상 {AMOUNT_MAX:,} 이하의 정수(원 단위)만 바꿀 수 있습니다: {n!r}")
+    if n < 0 or n > AMOUNT_MAX:
+        raise ValueError(f"금액은 0 이상 {AMOUNT_MAX:,} 이하의 정수(원 단위)만 바꿀 수 있습니다: {n:,}")
     return f"금{n:,}원(금{amount_to_korean(n)}원)"
 
 
@@ -99,13 +111,40 @@ def _canon_date(y: int, m: int, d: int) -> str:
     return f"{y}. {m}. {d}."
 
 
-def _valid_date(m: int, d: int) -> bool:
-    return 1 <= m <= 12 and 1 <= d <= 31
+def real_date(y: int, m: int, d: int) -> dt.date | None:
+    """달력에 있는 날짜면 date, 없으면(2. 30., 13. 45.) None."""
+    try:
+        return dt.date(y, m, d)
+    except ValueError:
+        return None
+
+
+WEEKDAYS = "월화수목금토일"
+RE_WEEKDAY_AFTER = re.compile(r"[ \t]*\([ \t]*([월화수목금토일])(?:요일)?[ \t]*\)")
+CHECK_MSG_DATE = "달력에 없는 날짜입니다. 표기를 고치기 전에 날짜가 맞는지 확인하세요."
+
+
+def _impossible_date(starts: list[int], m: re.Match) -> Finding:
+    return Finding("DATE-04", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(), "날짜 확인", MID,
+                   CHECK_MSG_DATE, False)
+
+
+def _weekday_check(text: str, starts: list[int], end: int, day: dt.date) -> Finding | None:
+    """날짜 바로 뒤 '(화)' 같은 요일이 실제 요일과 다르면 확인 필요(어느 쪽이 틀렸는지 몰라 고치지 않음)."""
+    w = RE_WEEKDAY_AFTER.match(text, end)
+    if not w:
+        return None
+    real = WEEKDAYS[day.weekday()]
+    if w.group(1) == real:
+        return None
+    return Finding("DATE-05", _line_of(starts, end), end, w.end(), w.group(0).strip(), f"({real}) 또는 날짜 확인", MID,
+                   f"{day.year}. {day.month}. {day.day}.은 {real}요일인데 '{w.group(1)}'로 적혀 있습니다. 날짜와 요일 중 무엇이 맞는지 확인하세요.",
+                   False)
 
 
 # ---------------------------------------------------------------- 날짜
 RE_DATE_KOR = re.compile(r"((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
-RE_DATE_SEP = re.compile(r"(?<![\d.])((?:19|20)\d{2})\s*([.\-/])\s*(\d{1,2})\s*\2\s*(\d{1,2})(\.?)(?!\d)")
+RE_DATE_SEP = re.compile(r"(?<![\d.])((?:19|20)\d{2})\s*([.\-/])\s*(\d{1,2})\s*\2\s*(\d{1,2})(\.?)(?!\d)(?![.\-/]\d)")
 RE_MD_KOR = re.compile(r"(?<![년\d])(?<!년 )(\d{1,2})\s*월\s*(\d{1,2})\s*일")
 
 
@@ -113,14 +152,24 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
     out = []
     for m in RE_DATE_KOR.finditer(text):
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if not _valid_date(mo, d):
+        day = real_date(y, mo, d)
+        if day is None:
+            out.append(_impossible_date(starts, m))
             continue
+        wk = _weekday_check(text, starts, m.end(), day)
+        if wk:
+            out.append(wk)
         out.append(Finding("DATE-01", _line_of(starts, m.start()), m.start(), m.end(), m.group(0),
                            _canon_date(y, mo, d), MID, "날짜는 연·월·일 글자 대신 온점으로 씁니다.", True))
     for m in RE_DATE_SEP.finditer(text):
         y, mo, d = int(m.group(1)), int(m.group(3)), int(m.group(4))
-        if not _valid_date(mo, d):
+        day = real_date(y, mo, d)
+        if day is None:
+            out.append(_impossible_date(starts, m))
             continue
+        wk = _weekday_check(text, starts, m.end(), day)
+        if wk:
+            out.append(wk)
         canon = _canon_date(y, mo, d)
         if m.group(0) == canon:
             continue
@@ -128,7 +177,8 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
                            "날짜는 '2026. 12. 1.'처럼 온점 뒤 한 칸, 월·일 앞에 0 없이, 끝에 온점을 찍습니다.", True))
     for m in RE_MD_KOR.finditer(text):
         mo, d = int(m.group(1)), int(m.group(2))
-        if not _valid_date(mo, d):
+        if real_date(2024, mo, d) is None:  # 윤년 기준: 2월 29일은 있는 날짜
+            out.append(_impossible_date(starts, m))
             continue
         out.append(Finding("DATE-03", _line_of(starts, m.start()), m.start(), m.end(), m.group(0),
                            f"{mo}. {d}.", LOW, "연도 없는 날짜도 온점 표기를 권합니다(문장 속 서술이면 그대로 둘 수 있음).", False))
@@ -137,16 +187,27 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
 
 # ---------------------------------------------------------------- 시각
 RE_TIME = re.compile(
-    r"(?<![\d가-힣])(오전|오후)?\s*(\d{1,2})\s*시(?![간행청장설도민군기각점대작험공정세트계])(?:\s*(\d{1,2})\s*분|\s*반)?"
+    r"(?<![\d가-힣])(오전|오후)?[ \t]{0,3}(\d{1,2})[ \t]{0,2}시(?![간행청장설도민군기각점대작험공정세트계])"
+    r"(?:[ \t]{0,2}(\d{1,2})[ \t]{0,2}분|[ \t]{0,2}반(?=$|[^가-힣]|에|까지|부터|쯤|경))?"
 )
 
 
-def check_times(text: str, starts: list[int]) -> list[Finding]:
-    out = []
+RE_RANGE_GAP = re.compile(r"\s*(?:[~～∼\-–]|부터)\s*")
+TIME_MSG = "시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30)."
+TIME_MSG_SOFT = ("시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30). 다만 보도자료·안내문처럼 국민이 읽는 글에서는 "
+                 "'오전 10시'가 더 쉬운 표기여서 참고로만 알립니다.")
+
+
+def check_times(text: str, starts: list[int], kind: str = "공문") -> list[Finding]:
+    out: list[Finding] = []
     for m in RE_TIME.finditer(text):
         ampm, h = m.group(1), int(m.group(2))
         mi = int(m.group(3)) if m.group(3) else (30 if m.group(0).endswith("반") else 0)
-        if h > 24 or mi > 59:
+        lead = len(m.group(0)) - len(m.group(0).lstrip())
+        # 24시 30분·오후 0시·오후 13시처럼 달력·시계에 없거나 뜻이 갈리는 시각은 고치지 않고 확인 필요로(오전 0시는 00:00).
+        if h > 24 or (h == 24 and mi > 0) or mi > 59 or (ampm and h > 12) or (ampm == "오후" and h == 0):
+            out.append(Finding("TIME-02", _line_of(starts, m.start()), m.start() + lead, m.end(), m.group(0).strip(),
+                               "시각 확인", MID, "있을 수 없는 시각입니다. 표기를 고치기 전에 시각이 맞는지 확인하세요.", False))
             continue
         if ampm == "오후" and h < 12:
             h += 12
@@ -154,9 +215,19 @@ def check_times(text: str, starts: list[int]) -> list[Finding]:
             h = 0
         sugg = f"{h:02d}:{mi:02d}"
         conf = MID if (ampm or m.group(3)) else LOW
-        lead = len(m.group(0)) - len(m.group(0).lstrip())
         out.append(Finding("TIME-01", _line_of(starts, m.start()), m.start() + lead, m.end(), m.group(0).strip(), sugg,
-                           conf, "시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30).", conf == MID))
+                           conf, TIME_MSG, conf == MID))
+    # '9시 30분 ~ 12시'처럼 범위로 이어진 두 시각은 같은 확신도로 맞춘다(한쪽만 고쳐 '09:30 ~ 12시'로 섞이지 않게).
+    for i in range(len(out) - 1):
+        a, b = out[i], out[i + 1]
+        if a.rule_id == b.rule_id == "TIME-01" and RE_RANGE_GAP.fullmatch(text[a.end:b.start]) \
+                and {a.confidence, b.confidence} == {MID, LOW}:
+            out[i] = Finding(**{**a.to_dict(), "confidence": MID, "auto_fix": True})
+            out[i + 1] = Finding(**{**b.to_dict(), "confidence": MID, "auto_fix": True})
+    if kind != "공문":
+        # 보도자료·안내문: 법정 표기 대상이긴 하나 국민 대상 글의 관행·쉬운 표기여서 참고로만(심사 v2 실무 지적).
+        out = [Finding(**{**f.to_dict(), "confidence": LOW, "auto_fix": False, "message": TIME_MSG_SOFT})
+               if f.rule_id == "TIME-01" else f for f in out]
     return out
 
 
@@ -201,13 +272,25 @@ def _marker_text(level: int, idx: int) -> str:
     return {1: f"{s}.", 2: f"{s}.", 3: f"{s})", 4: f"{s})", 5: f"({s})", 6: f"({s})"}[level]
 
 
-def check_items(text: str, starts: list[int]) -> list[Finding]:
+RE_SPECIAL_MARK = re.compile(r"^[□■○●◦◎◇◆▶▷►ㆍ·※*\-–]")
+
+
+def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Finding]:
     out = []
     counters: dict[int, int] = {}
     depth = 0
+    special_seen = False
+    saved: tuple[dict[int, int], int] | None = None
     for li, line in enumerate(text.split("\n")):
         stripped = line.lstrip()
         offset = starts[li] + (len(line) - len(stripped))
+        if RE_SPECIAL_MARK.match(stripped):
+            # □·○·- 같은 특수 기호(시행규칙 제2조① 단서)로 나눈 단락은 번호를 새로 센다. 다만 '1. … / - 세부 / 2. …'처럼
+            # 번호 사이에 낀 글머리표일 수 있으므로 앞 번호 상태를 saved에 두고, 다음 번호가 그 뒤를 잇으면 되살린다.
+            if saved is None and counters:
+                saved = (dict(counters), depth)
+            counters, depth, special_seen = {}, 0, True
+            continue
         att = re.match(r"^붙\s*임\s*", stripped)
         if att:
             counters, depth = {}, 0  # 붙임 목록은 번호를 새로 시작
@@ -221,9 +304,17 @@ def check_items(text: str, starts: list[int]) -> list[Finding]:
             if idx is None:
                 break
             tok = m.group(0).strip()
+            if saved is not None and level <= saved[1]:
+                prev_counters, prev_depth = saved
+                if prev_counters.get(level, 0) + 1 == idx:  # 글머리표 앞 번호를 그대로 이음
+                    counters = {k: v for k, v in prev_counters.items() if k <= level}
+                    depth = level
+                saved = None
             if level > depth + 1:
                 want = LEVEL_LABEL[depth + 1]
-                out.append(Finding("ITEM-01", li + 1, offset, offset + len(tok), tok, f"{want} 단계부터", HIGH,
+                # 특수 기호 단락 안이거나 공문이 아니면 상위 단계를 생략하는 관행이 있어 참고로만.
+                skip_conf = HIGH if (kind == "공문" and not special_seen) else LOW
+                out.append(Finding("ITEM-01", li + 1, offset, offset + len(tok), tok, f"{want} 단계부터", skip_conf,
                                    f"'{tok}' 앞에 상위 단계 '{want}' 항목이 없습니다(1.→가.→1)→가)→(1)→(가)→①→㉮).", False))
             expected = 1 if level > depth else counters.get(level, 0) + 1
             if idx != expected:
@@ -239,30 +330,71 @@ def check_items(text: str, starts: list[int]) -> list[Finding]:
 
 
 # ---------------------------------------------------------------- 금액
-RE_AMOUNT = re.compile(r"(금\s*)?(\d{1,3}(?:,\d{3})+|\d{4,})\s*원(\s*\(\s*금?\s*([가-힣\s]+?)\s*원?\s*정?\s*\))?")
+RE_AMOUNT = re.compile(r"(금[ \t]{0,2})?(\d{1,3}(?:,\d{3})+|\d{4,})[ \t]{0,2}원")
+RE_AMOUNT_PAREN = re.compile(r"[ \t]{0,2}\(([^()\n]{1,40})\)")
+KOR_UNIT = re.compile(r"[십백천만억조]")
+
+
+def _amounts(text: str):
+    """(시작, 끝, 원문, 금액, 괄호 안 한글 또는 None). 괄호 안이 한글 금액(단위 글자 포함)일 때만 괄호까지 한 덩어리로 본다."""
+    for m in RE_AMOUNT.finditer(text):
+        end, kor = m.end(), None
+        p = RE_AMOUNT_PAREN.match(text, end)
+        if p:
+            core = re.sub(r"^\s*금\s*", "", p.group(1))
+            core = re.sub(r"\s*원?\s*정?\s*$", "", core)
+            if core and re.fullmatch(r"[가-힣 \t]+", core) and KOR_UNIT.search(core):
+                kor, end = core.strip(), p.end()
+        yield m.start(), end, text[m.start():end], int(m.group(2).replace(",", "")), kor
+
+
+RE_SUB_ITEM = re.compile(rf"^\s*(\d{{1,2}}\)|[가-하]\)|\(\d{{1,2}}\)|\([가-하]\)|[{CIRCLED_NUM}{CIRCLED_HAN}])")
+
+
+def _amount_context(text: str, start: int, end: int) -> str | None:
+    """병기를 강제하지 않을 자리면 그 이유를, 아니면 None. 실무 관행: 본문 총액만 병기하고 표·산출 내역은 숫자만 씀."""
+    ls = text.rfind("\n", 0, start) + 1
+    le = text.find("\n", end)
+    line = text[ls: le if le != -1 else len(text)]
+    before = text[ls:start]
+    if line.lstrip().startswith("|") or "\t" in line.strip():
+        return "표 안의 금액"
+    if RE_SUB_ITEM.match(line):
+        return "하위 항목(산출 내역)의 금액"
+    if before.count("(") > before.count(")"):
+        return "괄호 안의 금액(괄호가 겹치지 않게 문장을 고쳐 병기하세요)"
+    if re.match(r"\s*\(", text[end:end + 3]):
+        return "바로 뒤에 다른 괄호가 있는 금액"
+    return None
 
 
 def check_amounts(text: str, starts: list[int], kind: str) -> list[Finding]:
     out = []
-    for m in RE_AMOUNT.finditer(text):
-        n = int(m.group(2).replace(",", ""))
-        kor = m.group(4)
-        line = _line_of(starts, m.start())
+    for start, end, whole, n, kor in _amounts(text):
+        if n > AMOUNT_MAX:
+            continue  # 한글 단위로 읽을 수 없는 값(공문 금액이 아님)
+        line = _line_of(starts, start)
         if kor:
             val = korean_to_amount(kor)
             if val is not None and val != n:
-                out.append(Finding("AMT-02", line, m.start(), m.end(), m.group(0), format_amount(n), HIGH,
+                out.append(Finding("AMT-02", line, start, end, whole, format_amount(n), HIGH,
                                    f"숫자 {n:,}원과 한글 '{kor}'(={val:,}원)이 다릅니다.", False))
             continue
         if kind != "공문":
             continue
-        out.append(Finding("AMT-01", line, m.start(), m.end(), m.group(0).strip(), format_amount(n), MID,
+        why = _amount_context(text, start, end)
+        if why:
+            out.append(Finding("AMT-01", line, start, end, whole.strip(), format_amount(n), LOW,
+                               f"금액은 숫자 다음 괄호에 한글로 적습니다. 다만 {why}은 본문 총액만 병기하는 관행이 있어 참고로만 알립니다.",
+                               False))
+            continue
+        out.append(Finding("AMT-01", line, start, end, whole.strip(), format_amount(n), MID,
                            "금액은 숫자 다음 괄호에 한글로 적습니다.", True))
     return out
 
 
 # ---------------------------------------------------------------- 끝 · 붙임
-RE_END = re.compile(r"(\S?)([ \t]*)끝[ \t]*\.?[ \t]*$", re.M)
+RE_END = re.compile(r"(\S?)([ \t]{0,40})((?:끝[ \t]{0,3})+)\.?[ \t]{0,40}(?=\r?$)", re.M)  # 공백 길이를 묶어 긴 공백에서 느려지지 않게
 CLOSING_CUES = re.compile(r"^\s*(수신자|기안자|검토자|협조자|결재|시행\s|접수\s|우\s*\d|전화|전송|/|공개|비공개|부분공개)")
 
 
@@ -275,7 +407,10 @@ def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
         if m.group(1) == "" and m.start() > 0 and text[m.start() - 1] not in "\n":
             continue
         found = True
-        if m.group(1) and m.group(2) == "":
+        if m.group(3).count("끝") > 1:
+            out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
+                               m.group(1) + "  끝.", HIGH, "“끝”이 두 번 적혀 있습니다. 한 번만 씁니다.", True))
+        elif m.group(1) and m.group(2) == "":
             out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
                                m.group(1) + "  끝.", HIGH, "마지막 글자에서 한 글자 띄우고 “끝”을 씁니다.", True))
     if not found:
@@ -316,8 +451,8 @@ def check_format(text: str, kind: str = "공문") -> list[Finding]:
     starts = _line_index(text)
     findings: list[Finding] = []
     findings += check_dates(text, starts)
-    findings += check_times(text, starts)
-    findings += check_items(text, starts)
+    findings += check_times(text, starts, kind)
+    findings += check_items(text, starts, kind)
     findings += check_amounts(text, starts, kind)
     findings += check_end(text, starts, kind)
     findings += check_attach(text, starts, kind)
