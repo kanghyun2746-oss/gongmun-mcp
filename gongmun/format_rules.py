@@ -143,9 +143,24 @@ def _weekday_check(text: str, starts: list[int], end: int, day: dt.date) -> Find
 
 
 # ---------------------------------------------------------------- 날짜
-RE_DATE_KOR = re.compile(r"((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
-RE_DATE_SEP = re.compile(r"(?<![\d.])((?:19|20)\d{2})\s*([.\-/])\s*(\d{1,2})\s*\2\s*(\d{1,2})(\.?)(?!\d)(?![.\-/]\d)")
-RE_MD_KOR = re.compile(r"(?<![년\d])(?<!년 )(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+RE_DATE_KOR = re.compile(r"((?:19|20)\d{2})[ \t]*년[ \t]*(\d{1,2})[ \t]*월[ \t]*(\d{1,2})[ \t]*일")  # 줄을 넘지 않음
+RE_DATE_SEP = re.compile(r"(?<![\d.])((?:19|20)\d{2})[ \t]*([.\-/])[ \t]*(\d{1,2})[ \t]*\2[ \t]*(\d{1,2})(\.?)(?!\d)(?![.\-/]\d)")
+RE_MD_KOR = re.compile(r"(?<![년\d])(?<!년 )(\d{1,2})[ \t]*월[ \t]*(\d{1,2})[ \t]*일")
+
+
+RE_VERSION_BEFORE = re.compile(r"(?:버전|판|번호|제|(?<![A-Za-z])(?:[Vv]er|VER|[Vv]|No|NO)\.?)[ \t]*$|[A-Za-z]$")
+RE_DATE_STYLE_ONLY = re.compile(r"\d{4}\.[ \t]*\d{1,2}\.[ \t]*\d{1,2}\.")  # 온점은 맞고 띄어쓰기·0만 다른 표기
+
+
+def _version_like(text: str, m: re.Match) -> bool:
+    """'버전 2026.1.2', 'v2026.1.2', '제2026.1.2호'처럼 날짜가 아니라 버전·번호로 보이는 숫자."""
+    before = text[max(0, m.start() - 6):m.start()]
+    return bool(RE_VERSION_BEFORE.search(before)) or text[m.end():m.end() + 1] in ("호", "판")
+
+
+def is_date_style_only(original: str) -> bool:
+    """규정(온점 표기)은 지켰고 띄어쓰기·0 생략만 다른 날짜 — 편람 예시 관행이라 '제안'으로 보여 준다."""
+    return bool(RE_DATE_STYLE_ONLY.fullmatch(original.strip()))
 
 
 def check_dates(text: str, starts: list[int]) -> list[Finding]:
@@ -162,6 +177,8 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
         out.append(Finding("DATE-01", _line_of(starts, m.start()), m.start(), m.end(), m.group(0),
                            _canon_date(y, mo, d), MID, "날짜는 연·월·일 글자 대신 온점으로 씁니다.", True))
     for m in RE_DATE_SEP.finditer(text):
+        if _version_like(text, m):
+            continue
         y, mo, d = int(m.group(1)), int(m.group(3)), int(m.group(4))
         day = real_date(y, mo, d)
         if day is None:
@@ -173,8 +190,9 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
         canon = _canon_date(y, mo, d)
         if m.group(0) == canon:
             continue
-        out.append(Finding("DATE-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0), canon, MID,
-                           "날짜는 '2026. 12. 1.'처럼 온점 뒤 한 칸, 월·일 앞에 0 없이, 끝에 온점을 찍습니다.", True))
+        msg = ("날짜는 연·월·일 글자 자리에 온점을 찍어 씁니다(마지막 온점 포함)." if not is_date_style_only(m.group(0)) else
+               "온점 표기는 맞습니다. 온점 뒤 한 칸 띄우고 월·일 앞 0을 빼는 것은 조문이 아니라 행정업무운영 편람 예시를 따른 관행이라 '제안'입니다.")
+        out.append(Finding("DATE-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0), canon, MID, msg, True))
     for m in RE_MD_KOR.finditer(text):
         mo, d = int(m.group(1)), int(m.group(2))
         if real_date(2024, mo, d) is None:  # 윤년 기준: 2월 29일은 있는 날짜
@@ -330,7 +348,7 @@ def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Find
 
 
 # ---------------------------------------------------------------- 금액
-RE_AMOUNT = re.compile(r"(금[ \t]{0,2})?(\d{1,3}(?:,\d{3})+|\d{4,})[ \t]{0,2}원")
+RE_AMOUNT = re.compile(r"(금[ \t]{0,2})?(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{4,})[ \t]{0,2}원")  # 숫자 덩어리 첫머리에서만 시작
 RE_AMOUNT_PAREN = re.compile(r"[ \t]{0,2}\(([^()\n]{1,40})\)")
 KOR_UNIT = re.compile(r"[십백천만억조]")
 
@@ -403,9 +421,18 @@ def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
         return []
     out = []
     found = False
+    lines = text.split("\n")
+    body_last = None  # 본문(붙임 포함)의 마지막 줄 — 수신자·기안자 같은 끝맺음 줄 앞까지
+    for i, ln in enumerate(lines):
+        if CLOSING_CUES.match(ln):
+            break
+        if ln.strip():
+            body_last = i
     for m in RE_END.finditer(text):
         if m.group(1) == "" and m.start() > 0 and text[m.start() - 1] not in "\n":
             continue
+        if body_last is not None and _line_of(starts, m.start()) - 1 != body_last:
+            continue  # 중간 줄의 '회의 끝'은 끝 표시가 아님: 본문 마지막 줄만 본다
         found = True
         if m.group(3).count("끝") > 1:
             out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
@@ -414,13 +441,6 @@ def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
             out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
                                m.group(1) + "  끝.", HIGH, "마지막 글자에서 한 글자 띄우고 “끝”을 씁니다.", True))
     if not found:
-        lines = text.split("\n")
-        body_last = None
-        for i, ln in enumerate(lines):
-            if CLOSING_CUES.match(ln):
-                break
-            if ln.strip():
-                body_last = i
         if body_last is not None:
             ln = lines[body_last]
             pos = starts[body_last] + len(ln.rstrip())
@@ -430,7 +450,7 @@ def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
 
 
 RE_ATTACH = re.compile(r"^[ \t]*붙[ \t]*임[ \t]*(.*)$", re.M)
-RE_QTY = re.compile(r"\d+\s*(부|건|매|장|권|식|점|개|쪽)")
+RE_QTY = re.compile(r"(?<!\d)\d+[ \t]*(부|건|매|장|권|식|점|개|쪽)")
 
 
 def check_attach(text: str, starts: list[int], kind: str) -> list[Finding]:

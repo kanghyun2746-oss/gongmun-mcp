@@ -44,7 +44,8 @@ BASIS_CHECK = (
     "요일은 표기 이전에 내용이 틀렸을 수 있어, 자동으로 고치지 않고 '확인 필요'로 알립니다. 날짜·시각 표기 방법의 근거: "
 ) + BASIS_DATE
 BASIS_DATE_STYLE = (
-    BASIS_DATE + " / 띄어쓰기·0 생략(2026. 12. 1.)은 행정안전부 「행정업무운영 편람」의 표기 예시를 따름"
+    BASIS_DATE + " / 온점 뒤 띄어쓰기·월·일 앞 0 생략(2026. 12. 1.)은 조문에 없는 관행입니다. 행정안전부 「행정업무운영 편람」의 "
+    "날짜 예시(2011. 12. 12., 1980. 3. 8.)가 이렇게 쓰고 교육청·인사혁신처 안내문도 같게 적어, 이것만 다른 표기는 '위반'이 아니라 '제안'으로 보여 줍니다."
 )
 BASIS_DICT = "국립국어원 '다듬은 말'(2026-12-01 수집 18,344건, 저작권법 제24조의2에 따른 공공저작물 자유이용, 출처 표기)"
 
@@ -84,5 +85,7 @@ RULES = {
 def explain_rule(rule_id: str) -> dict:
     rule = RULES.get(rule_id.upper())
     if rule is None:
-        return {"error": f"알 수 없는 규칙 번호: {rule_id}", "known": sorted(RULES)}
+        return {"error": f"알 수 없는 규칙 번호: {rule_id}", "known": sorted(RULES),
+                "message": "규칙 번호는 검사 결과 표의 '규칙' 칸에 있습니다(예: DATE-01, ITEM-02, END-01). "
+                           "known에 있는 번호 하나를 넣어 다시 물어봐 주세요."}
     return {"rule_id": rule.rule_id, "category": rule.category, "title": rule.title, "basis": rule.basis, "url": rule.url}

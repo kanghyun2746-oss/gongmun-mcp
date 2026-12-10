@@ -42,7 +42,7 @@ START_AFTER = re.compile(
     r"\s*(?:\([^)\n]{1,15}\))?\s*(?:(?:오전|오후)?\s*\d{1,2}\s*(?:시(?:\s*\d{1,2}\s*분)?|:\d{2}))?\s*"
     r"(?:부터|[~～∼\-–]\s*[\d'’]|from\b)", re.I)
 HEADING_MAX = 20  # '신청기간', '신청서 접수'처럼 다음 줄 날짜의 뜻을 정하는 짧은 제목 줄
-RE_MONEY = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)\s*(만\s*)?원")
+RE_MONEY = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d+)[ \t]*(만[ \t]*)?원")
 RE_PHONE = re.compile(r"(?<!\d)(0\d{1,2}-\d{3,4}-\d{4}|1\d{3}-\d{4}|\d{3,4}-\d{4})(?!\d)")
 DOC_CUE = re.compile(r"(제출\s*서류|구비\s*서류|준비물|필요\s*서류|지참)")
 CONTACT_CUE = re.compile(r"(문의|담당\s*[:：]|연락처|☎|상담\s*센터|콜\s*센터)")
@@ -51,6 +51,7 @@ DOC_LIST_HEAD_MAX = 20  # 이 길이 이하의 단서 줄('○준비물', '제�
 
 
 LINE_CLIP = 80  # 카드에 옮기는 원문 줄 길이
+CLIP_KEEP_MAX = 3  # 잘린 뒤쪽에서 되살려 붙이는 전화번호·금액 수
 
 
 def _clip(line: str, keep: list[str]) -> str:
@@ -60,7 +61,8 @@ def _clip(line: str, keep: list[str]) -> str:
         return head
     cut = head[:LINE_CLIP]
     lost = [k for k in dict.fromkeys(keep) if k not in cut]
-    return cut + (" … " + " / ".join(lost) if lost else "")
+    more = f" 외 {len(lost) - CLIP_KEEP_MAX}개" if len(lost) > CLIP_KEEP_MAX else ""
+    return cut + (" … " + " / ".join(lost[:CLIP_KEEP_MAX]) + more if lost else "")
 
 
 def _has_phone(line: str) -> bool:
@@ -213,6 +215,7 @@ def _date_label(d: dict) -> str:
 
 OTHER_DATES_MAX = 6
 MONEY_LINES_MAX = 6
+MONEY_ITEMS_MAX = 50  # 반환 목록 상한(카드는 줄 6개까지)
 
 
 def _card_markdown(base, hard, deadlines, money_lines, docs, contacts, others=()) -> str:
@@ -288,8 +291,13 @@ def explain_received_notice(text: str, base_date: str | None = None) -> dict:
                 break
             docs.append(nxt.strip()[:80])
     docs = list(dict.fromkeys(docs))
-    money = [{"text": m.group(0), "line": _clip(ln, [x.group(0) for x in RE_MONEY.finditer(ln)])}
-             for ln in lines for m in RE_MONEY.finditer(ln)]
+    money = []
+    for ln in lines:
+        hits = [x.group(0) for x in RE_MONEY.finditer(ln)]
+        if hits:
+            clipped = _clip(ln, hits)  # 줄마다 한 번만 자름(긴 줄에서 느려지지 않게)
+            money.extend({"text": h, "line": clipped} for h in hits)
+    money = money[:MONEY_ITEMS_MAX]
     money_lines = list(dict.fromkeys(m["line"] for m in money))
     deadlines = _deadlines(text, base)
     due = [d for d in deadlines if d["is_deadline"]]

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import re
 
-from .format_rules import HIGH, LOW, MID, Finding, check_format
+from .format_rules import HIGH, LOW, MID, Finding, check_format, is_date_style_only
 from .rules_registry import RULES
 from .words import check_latin, check_words, dict_meta
 
-ENGINE_VERSION = "0.1.3"
+ENGINE_VERSION = "0.1.4"
 CHECK_RULES = {"DATE-04", "DATE-05", "TIME-02"}  # 달력에 없는 날짜·시각, 요일 불일치 → '확인 필요'(고치지 않음)
 TABLE_MAX_ROWS = 40
 FINDINGS_MAX = 100  # 도구 결과가 대화 창을 넘치지 않게(전체 건수는 표 요약 줄과 counts_by_rule에 있음)
@@ -34,9 +34,13 @@ def _scores(text: str, findings: list[Finding]) -> dict:
     eojeol = max(EASY_MIN_EOJEOL, len(text.split()))
     per_100 = sum(_occurrences(text, f) for f in easy) / eojeol * 100
     easy_score = max(0, round(100 - EASY_WEIGHT * per_100))
+    hits = sum(_occurrences(text, f) for f in easy)
     return {
         "서식_점수": fmt_score,
         "쉬운말_점수": easy_score,
+        "계산": f"서식: 100 − {sum(PENALTY[f.confidence] for f in fmt)}(지적 {len(fmt)}건) = {fmt_score}. "
+                f"쉬운 말: 어려운 말 {hits}번 ÷ {eojeol}어절 × 100 = 100어절당 {per_100:.1f}번 → "
+                f"100 − {EASY_WEIGHT} × {per_100:.1f} = {easy_score}",
         "설명": "이 도구의 자체 지표입니다(국어원 공식 평가 점수 아님). 서식: 100에서 높음 10·보통 5·낮음 1점씩 뺌(확인 필요 포함). "
                 f"쉬운 말: 100어절당 어려운 말(높음·보통, 같은 말이 여러 번 나오면 모두 셈) × {EASY_WEIGHT}점을 뺌"
                 f"({EASY_MIN_EOJEOL}어절보다 짧은 글은 {EASY_MIN_EOJEOL}어절로 셈) — 같은 글을 되풀이해도 점수가 같음.",
@@ -49,6 +53,8 @@ def _display(f: Finding) -> str:
         return "확인 필요"
     if f.confidence == LOW:
         return "참고"
+    if f.rule_id == "DATE-02" and is_date_style_only(f.original):
+        return "제안"  # 띄어쓰기·0 생략은 조문이 아니라 편람 예시 관행
     return "위반" if RULES[f.rule_id].category == "서식" else "제안"
 
 
@@ -59,9 +65,11 @@ SHORT_BASIS = {
 }
 
 
-def _short_basis(rule_id: str) -> str:
+def _short_basis(rule_id: str, original: str = "") -> str:
     if rule_id in CHECK_RULES:
         return "이 도구 확인 규칙(달력)"
+    if rule_id == "DATE-02" and is_date_style_only(original):
+        return "행정업무운영 편람 예시(관행)"
     return SHORT_BASIS.get(rule_id.split("-")[0], "")
 
 
@@ -70,7 +78,7 @@ def _table(rows: list[dict], scores: dict) -> str:
     shown = [r for r in rows if r["display"] != "참고"]
     lines = ["| 줄 | 표시 | 규칙 | 원문 | 고칠 말 | 근거 |", "|---|---|---|---|---|---|"]
     for r in shown[:TABLE_MAX_ROWS]:
-        basis = _short_basis(r["rule_id"])
+        basis = _short_basis(r["rule_id"], r["original"])
         orig = r["original"].replace("|", "/").replace("\n", " ")[:40]
         sugg = r["suggestion"].replace("|", "/").replace("\n", " ")[:40]
         if r["rule_id"] == "END-01":
@@ -133,7 +141,7 @@ def _check(text: str, kind: str = "공문", strict: bool = False) -> dict:
         "scope": "검사 범위: 법정 서식(날짜·시각·항목 기호·금액·끝·붙임)과 쉬운 말(다듬은 말·로마자 약어). "
                  "맞춤법·띄어쓰기·비문·내용 사실관계는 검사하지 않습니다(범위 밖).",
         "how_to_read": "표시 '위반'은 법정 서식에 어긋난 것, '확인 필요'는 달력에 없는 날짜·시각이나 맞지 않는 요일처럼 "
-                       "내용이 틀렸을 수 있어 고치지 않고 알리는 것, '제안'은 쉬운 말 바꾸기, '참고'는 관행상 허용될 수 있어 "
+                       "내용이 틀렸을 수 있어 고치지 않고 알리는 것, '제안'은 쉬운 말 바꾸기와 편람 관행(날짜 띄어쓰기·0 생략), '참고'는 관행상 허용될 수 있어 "
                        "표에서 뺀 것입니다. auto_fix=true인 것만 fix_document가 바꿉니다. 근거 조문(전문 또는 발췌)은 explain_rule(rule_id)로 볼 수 있습니다.",
     }
 

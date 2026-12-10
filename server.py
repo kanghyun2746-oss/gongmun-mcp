@@ -6,10 +6,70 @@
 from __future__ import annotations
 
 import os
+import re
 
 from mcp.server.fastmcp import FastMCP
 
 import gongmun
+
+REF_ROWS_MAX = 20
+FINDINGS_ROWS_MAX = 40
+REASON_MAX = 40
+
+
+def _cell(s: str, n: int = 30) -> str:
+    return str(s).replace("|", "/").replace("\n", " ")[:n]
+
+
+def _reason(msg: str) -> str:
+    """'참고'로 둔 까닭: 메시지 끝 괄호 속 설명(없으면 '다만' 뒤, 그것도 없으면 메시지 앞부분)."""
+    if "다만" in msg:
+        return msg.split("다만", 1)[1].strip()
+    inner = re.findall(r"\(([^()]*)\)", msg)
+    return inner[-1] if inner else msg
+
+
+def _compact_check(r: dict) -> dict:
+    """빌더 에이전트에 넘길 때 잘리지 않게: 결과 표 → 요약 → 참고 표를 맨 앞에, 긴 설명은 짧게 뒤로. 키 이름은 그대로."""
+    table = r["result_table_markdown"]
+    rows = r.get("findings", [])
+    ref = [x for x in rows if x.get("display") == "참고"]
+    ref_lines = ["| 줄 | 규칙 | 원문 | 참고 이유 |", "|---|---|---|---|"]
+    ref_lines += [f"| {x['line']} | {x['rule_id']} | {_cell(x['original'])} | {_cell(_reason(x['message']), REASON_MAX)} |"
+                  for x in ref[:REF_ROWS_MAX]]
+    if len(ref) > REF_ROWS_MAX:
+        ref_lines.append(f"| … | 외 {len(ref) - REF_ROWS_MAX}건 | | |")
+    out = {
+        "result_table_markdown": table,
+        "summary": table.strip().splitlines()[-1],
+        "reference_table_markdown": "\n".join(ref_lines) if ref else "참고 0건",
+        "counts_by_rule": r.get("counts_by_rule", {}),
+        "scores": r.get("scores", {}),
+        "findings": [{k: x[k] for k in ("line", "display", "rule_id", "original", "suggestion")}
+                     for x in rows[:FINDINGS_ROWS_MAX]],
+        "engine_version": r["engine_version"], "kind": r["kind"], "chars": r["chars"],
+        "scope": "법정 서식(날짜·시각·항목 기호·금액·끝·붙임)과 쉬운 말만 검사(맞춤법·내용은 범위 밖).",
+        "how_to_read": "위반=법정 서식 어긋남, 확인 필요=달력·요일이 안 맞아 고치지 않고 알림, 제안=쉬운 말·편람 관행, "
+                       "참고=허용될 수 있어 표에서 뺌. 근거 조문은 explain_rule(rule_id).",
+        "dictionary": "국립국어원 다듬은 말(2026-12-01 수집)",
+    }
+    omitted = len(rows) - FINDINGS_ROWS_MAX + r.get("findings_omitted", 0)
+    if omitted > 0:
+        out["findings_omitted"] = omitted
+    return out
+
+
+def _compact_fix(r: dict) -> dict:
+    out = {"fixed_text": r["fixed_text"],
+           "applied": [{k: x[k] for k in ("line", "rule_id", "original", "suggestion")} for x in r["applied"]],
+           "needs_human_review": [{k: x[k] for k in ("line", "rule_id", "original", "suggestion")}
+                                  for x in r["needs_human_review"][:FINDINGS_ROWS_MAX]],
+           "note": r["note"], "engine_version": r["engine_version"]}
+    for k in ("applied_omitted", "needs_human_review_omitted"):
+        if k in r:
+            out[k] = r[k]
+    return out
+
 
 mcp = FastMCP(
     "공문 통역사",
@@ -44,7 +104,7 @@ def check_official_document(text: str, kind: str = "공문", strict: bool = Fals
     결과의 result_table_markdown을 먼저 그대로 보여 주세요(조문 번호·고친 표현은 한 글자도 바꾸지 말고 그대로 인용).
     kind: '공문'(기안문·시행문, 기본값) | '보도자료' | '일반'.
     strict: True면 AI·IT·SNS처럼 널리 쓰는 약어도 '제안'으로 지적(국어원 평가 기준에 맞춰 엄격하게)."""
-    return gongmun.check_document(text, kind, strict)
+    return _compact_check(gongmun.check_document(text, kind, strict))
 
 
 @mcp.tool()
@@ -52,7 +112,7 @@ def fix_official_document(text: str, kind: str = "공문") -> dict:
     """확신도 높은 서식 위반(날짜·시각·항목 순서·금액 한글 병기·'끝')만 자동으로 고친 문서를 돌려주고,
     사람이 확인해야 할 것(쉬운 말 바꾸기, 약어 풀이, 금액 불일치, 붙임 수량 등)은 needs_human_review 목록으로 따로 줍니다.
     fixed_text를 고치지 말고 그대로 보여 주고, needs_human_review 항목은 사용자가 요청하기 전에는 반영하지 마세요."""
-    return gongmun.fix_document(text, kind)
+    return _compact_fix(gongmun.fix_document(text, kind))
 
 
 @mcp.tool()
