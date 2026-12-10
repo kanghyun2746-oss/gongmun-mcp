@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 이 화면이 연결할 수 있는 곳을 자기 자신과 Pyodide CDN(내려받기 전용)으로 묶어 둔다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>공문 통역사 — 브라우저에서 바로 돌려 보는 규칙 엔진</title>
+<meta name="description" content="공문서·보도자료를 법정 서식 규칙과 국립국어원 다듬은 말로 검사하고, 받은 안내문을 할 일 카드로 풀어 주는 규칙 엔진을 브라우저 안에서 그대로 실행합니다. 붙여 넣은 문서는 브라우저 밖으로 나가지 않습니다.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b50d0'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="brand"><span class="brand-mark" aria-hidden="true"></span>공문 통역사 <span class="brand-sub">체험 화면</span></p>
+    <h1>공문서와 보도자료를 법정 서식 규칙과 국립국어원 ‘다듬은 말’로 검사하고, 받은 안내문은 ‘할 일 카드’로 풀어 줍니다.</h1>
+    <ul class="values">
+      <li>
+        <strong>같은 문서엔 늘 같은 결과</strong>
+        <span>판단은 LLM이 아니라 규칙이 합니다. 몇 번을 돌려도 결과가 같습니다.</span>
+      </li>
+      <li>
+        <strong>근거 조문과 함께</strong>
+        <span>지적마다 법령 조문이나 사전 번호가 붙습니다. 규칙 번호를 누르면 조문 전문이 열립니다.</span>
+      </li>
+      <li>
+        <strong>문서는 브라우저 밖으로 안 나감</strong>
+        <span>엔진이 이 브라우저 안에서 돕니다. 서버 전송도, API 키도, LLM 호출도 없습니다.</span>
+      </li>
+    </ul>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <noscript>
+    <p class="notice-box bad">이 화면은 자바스크립트로 엔진을 실행합니다. 브라우저 설정에서 자바스크립트를 켠 뒤 다시 열어 주세요.</p>
+  </noscript>
+
+  <section id="engine" class="engine" aria-label="엔진 상태">
+    <p id="engine-text" class="engine-text" role="status">엔진을 준비하고 있습니다.</p>
+    <progress id="engine-bar" max="100" aria-label="엔진 준비 진행 정도"></progress>
+    <p id="engine-note" class="engine-note">처음 한 번만 약 6MB를 내려받습니다(파이썬 실행 환경 약 5.3MB, 규칙 엔진과 사전 약 0.5MB). 준비되는 대로 아래 예시를 바로 실행합니다.</p>
+    <button type="button" id="engine-retry" class="btn" hidden>다시 시도</button>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="기능 고르기">
+    <button type="button" role="tab" id="tab-check" aria-controls="panel-check" aria-selected="true">쓴 문서 검사</button>
+    <button type="button" role="tab" id="tab-fix" aria-controls="panel-fix" aria-selected="false" tabindex="-1">고친 문서 받기</button>
+    <button type="button" role="tab" id="tab-notice" aria-controls="panel-notice" aria-selected="false" tabindex="-1">받은 안내문 풀기</button>
+  </div>
+
+  <!-- ① 쓴 문서 검사 -->
+  <section id="panel-check" class="panel" role="tabpanel" aria-labelledby="tab-check">
+    <form id="form-check" class="form" novalidate>
+      <div class="form-head">
+        <label for="check-text" class="field-label">검사할 문서 <span class="hint">공문·보도자료 초안</span></label>
+        <div class="examples">
+          <span class="examples-label" id="check-examples-label">예시로 해 보기</span>
+          <button type="button" class="chip" data-example="S1" data-tab="check">S1 · 기안문</button>
+          <button type="button" class="chip" data-example="S2" data-tab="check">S2 · 보도자료</button>
+          <button type="button" class="chip plain" data-clear="check">지우기</button>
+        </div>
+      </div>
+      <textarea id="check-text" rows="11" spellcheck="false" autocomplete="off" aria-describedby="check-privacy check-count" placeholder="검사할 문서를 여기에 붙여 넣으세요."></textarea>
+      <div class="field-foot">
+        <p id="check-privacy" class="privacy">붙여 넣은 문서는 이 브라우저 밖으로 나가지 않습니다.</p>
+        <p id="check-count" class="count">0자</p>
+      </div>
+      <div class="options">
+        <fieldset class="choice">
+          <legend>문서 종류</legend>
+          <label><input type="radio" name="check-kind" value="공문" checked> 공문 <span class="hint">기안문·시행문</span></label>
+          <label><input type="radio" name="check-kind" value="보도자료"> 보도자료</label>
+          <label><input type="radio" name="check-kind" value="일반"> 일반 문서</label>
+        </fieldset>
+        <label class="toggle"><input type="checkbox" id="check-strict"> 엄격 모드 <span class="hint">AI·IT 같은 흔한 약어와 사전에 오른 외래어도 ‘제안’으로 올립니다</span></label>
+      </div>
+      <p id="check-msg" class="form-msg" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn primary" id="check-run">검사하기</button>
+        <span class="hint">‘공문’을 고르면 금액 한글 병기, ‘끝’ 표시, 붙임 수량까지 봅니다.</span>
+      </div>
+    </form>
+    <div class="out">
+    <div id="busy-check" class="busy" hidden><span class="spinner" aria-hidden="true"></span><span class="busy-text" role="status"></span><button type="button" class="btn small" data-cancel hidden>중단</button></div>
+    <div id="proof-check" class="proof" hidden></div>
+    <div id="result-check" class="result"></div>
+    </div>
+  </section>
+
+  <!-- ② 고친 문서 받기 -->
+  <section id="panel-fix" class="panel" role="tabpanel" aria-labelledby="tab-fix" hidden>
+    <form id="form-fix" class="form" novalidate>
+      <div class="form-head">
+        <label for="fix-text" class="field-label">고칠 문서 <span class="hint">확실한 서식 위반만 자동으로 고칩니다</span></label>
+        <div class="examples">
+          <span class="examples-label">예시로 해 보기</span>
+          <button type="button" class="chip" data-example="S1" data-tab="fix">S1 · 기안문</button>
+          <button type="button" class="chip" data-example="S2" data-tab="fix">S2 · 보도자료</button>
+          <button type="button" class="chip plain" data-clear="fix">지우기</button>
+        </div>
+      </div>
+      <textarea id="fix-text" rows="11" spellcheck="false" autocomplete="off" aria-describedby="fix-privacy fix-count" placeholder="고칠 문서를 여기에 붙여 넣으세요."></textarea>
+      <div class="field-foot">
+        <p id="fix-privacy" class="privacy">붙여 넣은 문서는 이 브라우저 밖으로 나가지 않습니다.</p>
+        <p id="fix-count" class="count">0자</p>
+      </div>
+      <div class="options">
+        <fieldset class="choice">
+          <legend>문서 종류</legend>
+          <label><input type="radio" name="fix-kind" value="공문" checked> 공문 <span class="hint">기안문·시행문</span></label>
+          <label><input type="radio" name="fix-kind" value="보도자료"> 보도자료</label>
+          <label><input type="radio" name="fix-kind" value="일반"> 일반 문서</label>
+        </fieldset>
+      </div>
+      <p id="fix-msg" class="form-msg" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn primary" id="fix-run">고친 문서 받기</button>
+        <span class="hint">날짜·시각·항목 순서·금액 한글 병기·‘끝’만 고치고, 쉬운 말 바꾸기처럼 판단이 필요한 것은 목록으로 남깁니다.</span>
+      </div>
+    </form>
+    <div class="out">
+    <div id="busy-fix" class="busy" hidden><span class="spinner" aria-hidden="true"></span><span class="busy-text" role="status"></span><button type="button" class="btn small" data-cancel hidden>중단</button></div>
+    <div id="proof-fix" class="proof" hidden></div>
+    <div id="result-fix" class="result"></div>
+    </div>
+  </section>
+
+  <!-- ③ 받은 안내문 풀기 -->
+  <section id="panel-notice" class="panel" role="tabpanel" aria-labelledby="tab-notice" hidden>
+    <form id="form-notice" class="form" novalidate>
+      <div class="form-head">
+        <label for="notice-text" class="field-label">받은 안내문 <span class="hint">고지서·안내문·가정통신문</span></label>
+        <div class="examples">
+          <span class="examples-label">예시로 해 보기</span>
+          <button type="button" class="chip" data-example="S3" data-tab="notice">S3 · 받은 고지서</button>
+          <button type="button" class="chip plain" data-clear="notice">지우기</button>
+        </div>
+      </div>
+      <textarea id="notice-text" rows="9" spellcheck="false" autocomplete="off" aria-describedby="notice-privacy notice-count" placeholder="받은 안내문의 글을 여기에 붙여 넣으세요."></textarea>
+      <div class="field-foot">
+        <p id="notice-privacy" class="privacy">붙여 넣은 문서는 이 브라우저 밖으로 나가지 않습니다.</p>
+        <p id="notice-count" class="count">0자</p>
+      </div>
+      <div class="options">
+        <div class="date-field">
+          <label for="notice-date">기준일</label>
+          <input type="date" id="notice-date" aria-describedby="notice-date-hint">
+          <span class="hint" id="notice-date-hint">남은 날(D-day)을 세는 기준입니다. 비우면 오늘(한국 시간)로 셉니다.</span>
+        </div>
+      </div>
+      <p id="notice-msg" class="form-msg" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn primary" id="notice-run">할 일 카드로 풀기</button>
+      </div>
+    </form>
+    <div class="out">
+    <div id="busy-notice" class="busy" hidden><span class="spinner" aria-hidden="true"></span><span class="busy-text" role="status"></span><button type="button" class="btn small" data-cancel hidden>중단</button></div>
+    <div id="proof-notice" class="proof" hidden></div>
+    <div id="result-notice" class="result"></div>
+    </div>
+  </section>
+
+  <p id="live" class="sr-only" aria-live="polite"></p>
+</main>
+
+<footer class="about">
+  <div class="wrap">
+    <section aria-labelledby="about-title">
+      <h2 id="about-title">이 화면과 실제 출품작</h2>
+      <p>이 화면은 「공문 통역사」의 <strong>규칙 엔진만</strong> 떼어 브라우저 안에서 돌려 보는 체험용입니다. 실제 출품작은 똑같은 엔진을 MCP 도구 6개로 감싸 카카오 에이전트 빌더(Be My Agent)의 에이전트에 연결했습니다. 에이전트(LLM)는 대화를 이끌고 설명을 덧붙일 뿐이고, 무엇이 규칙에 어긋나는지는 엔진이 정합니다. 그래서 여기서 본 결과 표·고친 문서·할 일 카드는 에이전트가 도구에서 받는 결과와 글자까지 같습니다.</p>
+      <ol class="flow" aria-label="출품작의 구성">
+        <li><strong>사용자</strong><span>문서를 붙여 넣고 “검사해 줘, 고쳐 줘, 풀어 줘”</span></li>
+        <li><strong>에이전트 빌더의 에이전트</strong><span>요청에 맞는 도구를 고르고 결과를 그대로 보여 줌</span></li>
+        <li><strong>MCP 도구 6개</strong><span><code>check_official_document</code> <code>fix_official_document</code> <code>explain_received_notice</code> <code>find_plain_word</code> <code>format_amount</code> <code>explain_rule</code></span></li>
+        <li class="here"><strong>규칙 엔진 <em>지금 이 화면</em></strong><span>법정 서식 규칙과 다듬은 말 사전으로 판정</span></li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="scope-title">
+      <h2 id="scope-title">알아 두실 점</h2>
+      <ul class="plain-list">
+        <li><strong>보는 것</strong> 법정 서식(날짜·시각·항목 기호·금액·‘끝’·붙임)과 쉬운 말(국립국어원 다듬은 말, 한글 풀이 없는 로마자 약어).</li>
+        <li><strong>보지 않는 것</strong> 맞춤법·띄어쓰기·비문, 그리고 내용이 사실인지는 검사하지 않습니다.</li>
+        <li><strong>점수</strong> 서식 점수와 쉬운 말 점수는 이 도구가 정한 자체 지표이며, 국립국어원의 공식 평가 점수가 아닙니다.</li>
+        <li><strong>문서 보안</strong> 엔진을 내려받은 뒤에는 문서를 어디로도 보내지 않으며, 인터넷 연결을 끊어도 그대로 동작합니다. 그래도 비공개 문서나 개인정보가 든 문서는 넣지 않기를 권합니다.</li>
+        <li><strong>출처</strong> 쉬운 말은 국립국어원 ‘다듬은 말’(공공저작물 자유이용, 출처 표시), 조문은 국가법령정보센터의 「행정업무의 운영 및 혁신에 관한 규정」과 같은 규정 시행규칙, 「국어기본법」을 따랐습니다.</li>
+      </ul>
+      <p id="facts" class="facts"></p>
+    </section>
+  </div>
+</footer>
+</body>
+</html>

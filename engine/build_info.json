@@ -1,0 +1,55 @@
+{
+ "engine_version": "0.1.4",
+ "source": {
+  "package": "gongmun",
+  "commit": "1e0221c",
+  "uncommitted_changes": false
+ },
+ "archive": {
+  "name": "gongmun.zip",
+  "size": 513228,
+  "sha256": "b22452291e245a3ac87c8ae09410aafd94eadef065166ec5ca25d82f70ed0084"
+ },
+ "files": [
+  {
+   "path": "gongmun/__init__.py",
+   "size": 515,
+   "sha256": "9201d2d4e5cfdaa5374fa0f7b0511929795dc660da16ce533f79ac2b3d96ebf7"
+  },
+  {
+   "path": "gongmun/data/refined_words.json",
+   "size": 1870357,
+   "sha256": "66b6dc08425397ed115aa233ac3a6cf62b7713e76c1345fe48f8f66e10b1f8bb"
+  },
+  {
+   "path": "gongmun/data/stdict_headwords.json",
+   "size": 168806,
+   "sha256": "5cd03f761c7316c90e5147be93fc5356a754e6d10de65179d38471226a391467"
+  },
+  {
+   "path": "gongmun/engine.py",
+   "size": 9992,
+   "sha256": "7ee719c920dd4dd1477e49a61f9a8e855652f45ead5c912ed777a74915cf6bcc"
+  },
+  {
+   "path": "gongmun/format_rules.py",
+   "size": 22798,
+   "sha256": "324d9956f6ca1addd4b6edfcdb4bbd63bdf6d4671a8a6345c4b74f761020f1bc"
+  },
+  {
+   "path": "gongmun/notice.py",
+   "size": 18792,
+   "sha256": "0f358ada1f58230bdd41239525c33ee447ad657281af58d5ec0bf45d2b032294"
+  },
+  {
+   "path": "gongmun/rules_registry.py",
+   "size": 6901,
+   "sha256": "6c3887d6d8b268addf0cf06acb190c3cdd587b2dba8b4ca60015677dec3a005b"
+  },
+  {
+   "path": "gongmun/words.py",
+   "size": 16997,
+   "sha256": "f81a2288f905de28abb6f191dd7e610b2b43d6aa8fc73f6bb92c1a38297956f4"
+  }
+ ]
+}
