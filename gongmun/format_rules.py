@@ -569,6 +569,7 @@ RE_SEAL_ONLY = re.compile(r"^[(\[]?(?:직인생략|직인|관인생략|관인)[)
 SENDER_MAX_LINES = 3
 TAIL_MAX_LINES = 12  # 끝 표시 뒤에 올 수 있는 줄(발신명의·수신자·문의처 등)
 TAIL_MAX_CHARS = 80
+RE_END_MARK_LEAD = re.compile(r"(?:[ \t\u00a0\u3000]{2,}|\.[ \t\u00a0\u3000]?)$")
 RE_SENTENCE_END = re.compile(r"다\.\s*$")
 
 
@@ -614,6 +615,12 @@ def _end_mark_with_tail(text: str, starts: list[int], lines: list[str], marks: l
         if "." not in text[m.end(3):m.end()]:
             continue
         tail = [ln.strip() for ln in lines[_line_of(starts, m.start()):] if ln.strip()][:TAIL_MAX_LINES + 1]
+        if tail:
+            # 마지막 줄이 아닌 줄의 '끝.'은 끝 표시답게 적힌 것만 인정한다: 앞이 공백 2칸 이상이거나 온점(+공백 0~1칸)이거나
+            # 그 줄이 '끝.'뿐일 때. '접수 끝.'·'행사 끝.'처럼 낱말 뒤 한 칸 띄운 것은 문장 속 낱말로 본다.
+            before = text[starts[_line_of(starts, m.start()) - 1]:m.start(3)]
+            if before.strip() and not RE_END_MARK_LEAD.search(before):
+                return None
         if len(tail) <= TAIL_MAX_LINES and all(len(t) <= TAIL_MAX_CHARS and not RE_SENTENCE_END.search(t) for t in tail):
             return m
         return None  # 마지막 '끝.'만 본다
