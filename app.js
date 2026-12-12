@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const MAX_CHARS = 200000; // 이 화면이 받는 문서 길이 한도(글자)
+  const MAX_CHARS = 100000; // 이 화면이 받는 문서 길이 한도(글자) — 엔진 상한과 같게
   const RUN_TIMEOUT_MS = 30000; // 한 번 실행에 기다리는 시간
   const CANCEL_AFTER_MS = 2000; // 이 시간이 지나면 '중단' 단추를 보여 줌
   const ROWS_PER_PAGE = 200; // 표에 한 번에 그리는 줄 수

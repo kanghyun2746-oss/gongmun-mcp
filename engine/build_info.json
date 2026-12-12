@@ -1,20 +1,20 @@
 {
- "engine_version": "0.1.4",
+ "engine_version": "0.1.8",
  "source": {
   "package": "gongmun",
-  "commit": "1e0221c",
+  "commit": "0059420",
   "uncommitted_changes": false
  },
  "archive": {
   "name": "gongmun.zip",
-  "size": 513228,
-  "sha256": "b22452291e245a3ac87c8ae09410aafd94eadef065166ec5ca25d82f70ed0084"
+  "size": 521692,
+  "sha256": "7a844755ffcf5884392b4da59e47874cbb6696787daac4f7c5c8fc16184396f0"
  },
  "files": [
   {
    "path": "gongmun/__init__.py",
-   "size": 515,
-   "sha256": "9201d2d4e5cfdaa5374fa0f7b0511929795dc660da16ce533f79ac2b3d96ebf7"
+   "size": 531,
+   "sha256": "2f301db51f9796e30fae786519a4fab6730468971c4abe6a6fc55e74095696f2"
   },
   {
    "path": "gongmun/data/refined_words.json",
@@ -29,17 +29,17 @@
   {
    "path": "gongmun/engine.py",
    "size": 9992,
-   "sha256": "7ee719c920dd4dd1477e49a61f9a8e855652f45ead5c912ed777a74915cf6bcc"
+   "sha256": "8aa2162ca1ae5833502cee5e4af9dee39600af7d8bd4c7313e6e37956eae7b35"
   },
   {
    "path": "gongmun/format_rules.py",
-   "size": 22798,
-   "sha256": "324d9956f6ca1addd4b6edfcdb4bbd63bdf6d4671a8a6345c4b74f761020f1bc"
+   "size": 35583,
+   "sha256": "b4dc897baaa6c55421a16568258e77070b9c77ad09fa096cf7ffb3389f0f7775"
   },
   {
    "path": "gongmun/notice.py",
-   "size": 18792,
-   "sha256": "0f358ada1f58230bdd41239525c33ee447ad657281af58d5ec0bf45d2b032294"
+   "size": 33884,
+   "sha256": "afb1e4ffc7489d9d4c45d1ed550e3440713f0191d59a43489d294f70ee30405d"
   },
   {
    "path": "gongmun/rules_registry.py",
@@ -48,8 +48,8 @@
   },
   {
    "path": "gongmun/words.py",
-   "size": 16997,
-   "sha256": "f81a2288f905de28abb6f191dd7e610b2b43d6aa8fc73f6bb92c1a38297956f4"
+   "size": 17213,
+   "sha256": "57cfb739ca7d2d0956225ac63b4d1a9199ad7691274e75bc3d058971c6490631"
   }
  ]
 }

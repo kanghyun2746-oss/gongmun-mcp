@@ -16,13 +16,26 @@ import sys
 
 import gongmun
 
+# server.py와 같은 상수·도움 함수(문서 길이 상한, 금액 안내 문구)
+MAX_DOC_CHARS = 100_000  # 한 번에 받는 문서 길이 상한(공문 한 건은 이보다 훨씬 짧다). 넘으면 검사하지 않고 한국어로 안내
+TOO_LONG_MSG = f"문서가 너무 깁니다(상한 {MAX_DOC_CHARS:,}자). 문서 한 건씩 나누어 넣어 주세요."
+AMOUNT_HELP = "금액은 0 이상 9,999,999,999,999,999 이하의 정수(원 단위)만 바꿀 수 있습니다. 예: 113560"
+
+
+def _too_long(text: object) -> bool:
+    return isinstance(text, str) and len(text) > MAX_DOC_CHARS
+
 
 # ── MCP 도구 6개: server.py와 같은 이름·인자·기본값·본문 ─────────────────────────
 def check_official_document(text: str, kind: str = "공문", strict: bool = False) -> dict:
+    if _too_long(text):
+        return {"error": TOO_LONG_MSG, "result_table_markdown": TOO_LONG_MSG, "summary": TOO_LONG_MSG}
     return gongmun.check_document(text, kind, strict)
 
 
 def fix_official_document(text: str, kind: str = "공문") -> dict:
+    if _too_long(text):
+        return {"error": TOO_LONG_MSG, "fixed_text": "", "applied": [], "needs_human_review": [], "note": TOO_LONG_MSG}
     return gongmun.fix_document(text, kind)
 
 
@@ -35,7 +48,12 @@ def find_plain_word(word: str) -> dict:
 
 
 def format_amount(amount: int) -> str:
-    return gongmun.format_amount(amount)
+    if isinstance(amount, bool) or not isinstance(amount, int) or not 0 <= amount < 10**16:
+        return AMOUNT_HELP  # 너무 큰 수는 그대로 되읊지 않는다(수천 자리 숫자에서 영어 예외가 나던 것)
+    try:
+        return gongmun.format_amount(amount)
+    except (ValueError, TypeError, OverflowError):
+        return AMOUNT_HELP
 
 
 def explain_rule(rule_id: str) -> dict:
