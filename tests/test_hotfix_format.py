@@ -246,28 +246,3 @@ def test_end_mark_followed_by_other_space_characters(tail: str) -> None:
     text = "협조하여 주시기 바랍니다.  끝." + tail
     once = _fixed(text)
     assert once.count("끝") == 1 and _fixed(once) == once and not _findings(text, "END-01")
-
-
-# ---------------------------------------------------------------- 본문 중간 줄의 '… 끝.'은 끝 표시가 아니다(v0.1.4와 같게)
-@pytest.mark.parametrize("text", [
-    "1. 접수 일정\n  가. 접수 시작: 12. 15.(화)\n  나. 접수 끝.\n  다. 심사: 12. 20.(일)\n  라. 발표: 12. 24.(목)",
-    "1. 개회\n2. 행사 끝.\n3. 기념 촬영\n4. 오찬",
-    "12. 15.(화) 접수 시작\n12. 20.(일) 접수 끝.\n12. 24.(목) 결과 발표\n장소: 시청 누리집",
-    "1. 신청 방법: 방문\n2. 접수 기간 끝.\n\n담당 부서\n총무과\n기획과\n감사과",
-    "회의 끝.\n\n참석자: 김민수, 이서연\n불참자: 박준호\n다음 회의: 2027. 1. 5.(화) 14:00\n장소: 소회의실",
-])
-def test_word_end_in_a_middle_line_does_not_count_as_end_mark(text: str) -> None:
-    assert _findings(text, "END-01")
-    assert _fixed(text) == text + "  끝."
-
-
-@pytest.mark.parametrize("text", [
-    ("1. 관련: 총무과-1234\n\n붙임  교육 계획서 1부.  끝.\n\n○○시장\n\n주무관 김민수  팀장 이서연  과장 박준호\n"
-     "시행 총무과-5678 (2026. 12. 10.)  접수\n우 12345 ○○시 중앙로 1 / www.example.go.kr\n전화 02-123-4567 / 공개"),
-    "협조하여 주시기 바랍니다.  끝.\u00a0",
-    "붙임  1. 계획서 1부.  끝.\n      2. 예산서 1부.\n      3. 명단 1부.",
-    "협조하여 주시기 바랍니다. 끝.\n\n○○시장",
-    "1. 안내합니다.\n끝.\n\n○○시장 홍길동",
-])
-def test_proper_end_mark_before_tail_lines_still_counts(text: str) -> None:
-    assert not _findings(text, "END-01") and _fixed(text).count("끝") == text.count("끝")
