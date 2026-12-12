@@ -1,6 +1,7 @@
 """공문서 서식 규칙(날짜·시각·항목 기호·금액·끝·붙임). 정규식만 쓰므로 같은 입력에는 늘 같은 결과가 나온다."""
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import re
 from dataclasses import dataclass, asdict
@@ -158,6 +159,29 @@ def _version_like(text: str, m: re.Match) -> bool:
     return bool(RE_VERSION_BEFORE.search(before)) or text[m.end():m.end() + 1] in ("호", "판")
 
 
+FILE_EXT_LOOKAHEAD = 8  # 날짜 바로 뒤 '.hwpx'까지만 본다
+RE_URL_SPAN = re.compile(r"(?:https?://|www\.)[^\s<>\"'“”‘’「」『』]+")
+RE_FILE_EXT = re.compile(r"\.(?:hwpx?|pdf|docx?|xlsx?|pptx?|zip|jpe?g|png|gif|txt|csv|odt|mp4|html?)(?![A-Za-z0-9])", re.I)
+
+
+def _not_a_written_date(text: str, m: re.Match, url_spans: list[tuple[int, int]]) -> bool:
+    """누리집 주소·파일 이름·문서 번호 안의 숫자(…/2026.12.11/…, 계획_2026-12-11.hwp, 총무과-2026-12-11)는 날짜 표기로 고치지 않는다."""
+    k = bisect.bisect_right(url_spans, (m.start(), len(text) + 1)) - 1
+    if k >= 0 and url_spans[k][0] <= m.start() < url_spans[k][1]:
+        return True
+    before = text[max(0, m.start() - 2):m.start()]
+    if before.endswith("_") or text[m.end():m.end() + 1] == "_":
+        return True
+    if re.search(r"[가-힣A-Za-z0-9]-$", before):
+        return True
+    right = m.end()
+    limit = min(len(text), m.end() + FILE_EXT_LOOKAHEAD)
+    while right < limit and not text[right].isspace():
+        right += 1
+    ext = RE_FILE_EXT.search(text, max(m.start(), m.end() - 1), right)  # 날짜 바로 뒤(같은 덩어리)에 파일 확장자
+    return bool(ext)
+
+
 def is_date_style_only(original: str) -> bool:
     """규정(온점 표기)은 지켰고 띄어쓰기·0 생략만 다른 날짜 — 편람 예시 관행이라 '제안'으로 보여 준다."""
     return bool(RE_DATE_STYLE_ONLY.fullmatch(original.strip()))
@@ -176,8 +200,9 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
             out.append(wk)
         out.append(Finding("DATE-01", _line_of(starts, m.start()), m.start(), m.end(), m.group(0),
                            _canon_date(y, mo, d), MID, "날짜는 연·월·일 글자 대신 온점으로 씁니다.", True))
+    url_spans = [(u.start(), u.end()) for u in RE_URL_SPAN.finditer(text)]
     for m in RE_DATE_SEP.finditer(text):
-        if _version_like(text, m):
+        if _version_like(text, m) or _not_a_written_date(text, m, url_spans):
             continue
         y, mo, d = int(m.group(1)), int(m.group(3)), int(m.group(4))
         day = real_date(y, mo, d)
@@ -210,14 +235,44 @@ RE_TIME = re.compile(
 )
 
 
-RE_RANGE_GAP = re.compile(r"\s*(?:[~～∼\-–]|부터)\s*")
+RE_RANGE_GAP = re.compile(r"\s*(?:[~～∼\-–]|부터|에서)\s*")
 TIME_MSG = "시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30)."
 TIME_MSG_SOFT = ("시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30). 다만 보도자료·안내문처럼 국민이 읽는 글에서는 "
                  "'오전 10시'가 더 쉬운 표기여서 참고로만 알립니다.")
+TIME_MSG_AMBIG = ("시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30). 오전·오후가 적혀 있지 않아 자동으로 고치지 않았습니다. "
+                  "오전인지 오후인지 확인해 고치세요.")
+TIME_MSG_DAYPART = ("시각은 24시각제 숫자와 쌍점으로 씁니다(예: 19:30). '저녁·밤'처럼 오전·오후가 아닌 말이 붙어 있어 "
+                    "자동으로 고치지 않았습니다. 고칠 말이 맞는지 확인하세요.")
+TIME_MSG_RANGE = ("시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30). 범위의 앞뒤 시각이 오전인지 오후인지 가릴 수 없어 "
+                  "자동으로 고치지 않았습니다.")
+RE_DAYPART_BEFORE = re.compile(r"(새벽|아침|낮|점심|저녁|밤|심야|야간)[ \t]{0,3}$")
+AMBIG_HOUR_MAX = 8  # 오전·오후 없는 1~8시는 오후(13~20시)일 수 있어 자동으로 고치지 않는다
+
+
+def _daypart_hour(word: str, h: int) -> int:
+    """'저녁 7시' → 19, '밤 12시' → 0처럼 때를 나타내는 말로 24시각을 어림한다(자동 수정에는 쓰지 않고 고칠 말로만 보여 줌)."""
+    if word in ("낮", "점심"):
+        return h + 12 if 1 <= h <= 5 else h
+    if word == "저녁":
+        return h + 12 if 5 <= h <= 11 else h
+    if word in ("밤", "심야", "야간"):
+        if h == 12:
+            return 0
+        return h + 12 if 6 <= h <= 11 else h
+    return 0 if (word == "새벽" and h == 12) else h  # 새벽·아침
+
+
+def _bare_hour_clear(h: int) -> bool:
+    return h == 0 or h > AMBIG_HOUR_MAX
+
+
+def _with(f: Finding, **kw) -> Finding:
+    return Finding(**{**f.to_dict(), **kw})
 
 
 def check_times(text: str, starts: list[int], kind: str = "공문") -> list[Finding]:
     out: list[Finding] = []
+    meta: list[dict | None] = []  # out과 같은 순서: 오전·오후, 때 말, 적힌 시·분, 24시각
     for m in RE_TIME.finditer(text):
         ampm, h = m.group(1), int(m.group(2))
         mi = int(m.group(3)) if m.group(3) else (30 if m.group(0).endswith("반") else 0)
@@ -226,27 +281,84 @@ def check_times(text: str, starts: list[int], kind: str = "공문") -> list[Find
         if h > 24 or (h == 24 and mi > 0) or mi > 59 or (ampm and h > 12) or (ampm == "오후" and h == 0):
             out.append(Finding("TIME-02", _line_of(starts, m.start()), m.start() + lead, m.end(), m.group(0).strip(),
                                "시각 확인", MID, "있을 수 없는 시각입니다. 표기를 고치기 전에 시각이 맞는지 확인하세요.", False))
+            meta.append(None)
             continue
+        raw_h = h
         if ampm == "오후" and h < 12:
             h += 12
         if ampm == "오전" and h == 12:
             h = 0
-        sugg = f"{h:02d}:{mi:02d}"
+        start = m.start() + lead
         conf = MID if (ampm or m.group(3)) else LOW
-        out.append(Finding("TIME-01", _line_of(starts, m.start()), m.start() + lead, m.end(), m.group(0).strip(), sugg,
-                           conf, TIME_MSG, conf == MID))
-    # '9시 30분 ~ 12시'처럼 범위로 이어진 두 시각은 같은 확신도로 맞춘다(한쪽만 고쳐 '09:30 ~ 12시'로 섞이지 않게).
+        dp = None if ampm else RE_DAYPART_BEFORE.search(text[max(0, start - 8):start])
+        if dp and raw_h <= 12:
+            # '저녁 7시 30분': 때 말까지 묶어 지적하고 자동으로 고치지 않는다('저녁 07:30'이 되지 않게).
+            h = _daypart_hour(dp.group(1), raw_h)
+            start -= len(dp.group(0))
+            out.append(Finding("TIME-01", _line_of(starts, start), start, m.end(), text[start:m.end()],
+                               f"{h:02d}:{mi:02d}", conf, TIME_MSG_DAYPART, False))
+            meta.append({"ampm": None, "daypart": True, "raw_h": raw_h, "h": h, "mi": mi})
+            continue
+        clear = bool(ampm) or _bare_hour_clear(raw_h)
+        auto = conf == MID and clear
+        msg = TIME_MSG if (auto or conf != MID) else TIME_MSG_AMBIG
+        sugg = f"{h:02d}:{mi:02d}"
+        if conf == MID and not clear:
+            sugg = f"{h:02d}:{mi:02d} 또는 {h + 12:02d}:{mi:02d}"
+        out.append(Finding("TIME-01", _line_of(starts, m.start()), start, m.end(), m.group(0).strip(), sugg, conf, msg, auto))
+        meta.append({"ampm": ampm, "daypart": False, "raw_h": raw_h, "h": h, "mi": mi})
+    # '오후 2시~4시', '9시 30분 ~ 12시'처럼 범위로 이어진 두 시각은 함께 판단한다: 한쪽의 오전·오후를 다른 쪽이 물려받고,
+    # 가릴 수 없으면 둘 다 자동으로 고치지 않는다(한쪽만 고쳐 '09:30 ~ 12시', '14:00~04:00'이 되지 않게).
     for i in range(len(out) - 1):
-        a, b = out[i], out[i + 1]
-        if a.rule_id == b.rule_id == "TIME-01" and RE_RANGE_GAP.fullmatch(text[a.end:b.start]) \
-                and {a.confidence, b.confidence} == {MID, LOW}:
-            out[i] = Finding(**{**a.to_dict(), "confidence": MID, "auto_fix": True})
-            out[i + 1] = Finding(**{**b.to_dict(), "confidence": MID, "auto_fix": True})
+        a, b, ma, mb = out[i], out[i + 1], meta[i], meta[i + 1]
+        if not (ma and mb and RE_RANGE_GAP.fullmatch(text[a.end:b.start])):
+            continue
+        if ma["ampm"] and mb["ampm"]:
+            continue
+        if ma["daypart"] or mb["daypart"]:
+            out[i], out[i + 1] = _range_unclear(a), _range_unclear(b)
+            continue
+        ta, tb = ma["h"] * 60 + ma["mi"], mb["h"] * 60 + mb["mi"]
+        a_known = bool(ma["ampm"]) or _bare_hour_clear(ma["raw_h"])
+        b_known = bool(mb["ampm"])
+        new_a, new_b = None, None
+        if a_known and b_known:
+            if tb > ta:
+                new_a, new_b = ma["h"], mb["h"]
+        elif a_known and not b_known:
+            cands = [mb["raw_h"]] + ([mb["raw_h"] + 12] if 1 <= mb["raw_h"] <= 11 else [])
+            valid = [c for c in cands if c * 60 + mb["mi"] > ta]
+            if valid:  # 시작 시각 뒤에 오는 가장 이른 시각
+                new_a, new_b = ma["h"], valid[0]
+        elif b_known and not a_known:
+            cands = [ma["raw_h"], ma["raw_h"] + 12]
+            valid = [c for c in cands if c * 60 + ma["mi"] < tb]
+            if len(valid) == 1:  # 둘 다 될 수 있으면(2시~오후 4시) 가리지 않는다
+                new_a, new_b = valid[0], mb["h"]
+        if new_a is None:
+            out[i], out[i + 1] = _range_unclear(a), _range_unclear(b)
+            continue
+        if {a.confidence, b.confidence} == {LOW}:
+            # 둘 다 참고 수준(분 없는 '9시~5시')이면 등급은 그대로 두고 고칠 말만 바로잡는다
+            out[i] = _with(a, suggestion=f"{new_a:02d}:{ma['mi']:02d}")
+            out[i + 1] = _with(b, suggestion=f"{new_b:02d}:{mb['mi']:02d}")
+            continue
+        out[i] = _with(a, suggestion=f"{new_a:02d}:{ma['mi']:02d}", confidence=MID, auto_fix=True, message=TIME_MSG)
+        out[i + 1] = _with(b, suggestion=f"{new_b:02d}:{mb['mi']:02d}", confidence=MID, auto_fix=True, message=TIME_MSG)
+        meta[i] = {**ma, "h": new_a, "ampm": ma["ampm"] or "범위"}
+        meta[i + 1] = {**mb, "h": new_b, "ampm": mb["ampm"] or "범위"}
     if kind != "공문":
         # 보도자료·안내문: 법정 표기 대상이긴 하나 국민 대상 글의 관행·쉬운 표기여서 참고로만(심사 v2 실무 지적).
         out = [Finding(**{**f.to_dict(), "confidence": LOW, "auto_fix": False, "message": TIME_MSG_SOFT})
                if f.rule_id == "TIME-01" else f for f in out]
     return out
+
+
+def _range_unclear(f: Finding) -> Finding:
+    """범위의 오전·오후를 가릴 수 없을 때: 지적은 남기되 자동으로 고치지 않는다."""
+    if not f.auto_fix:
+        return f
+    return _with(f, auto_fix=False, message=TIME_MSG_RANGE)
 
 
 # ---------------------------------------------------------------- 항목 기호
@@ -291,6 +403,22 @@ def _marker_text(level: int, idx: int) -> str:
 
 
 RE_SPECIAL_MARK = re.compile(r"^[□■○●◦◎◇◆▶▷►ㆍ·※*\-–]")
+RE_LINE_DATE = re.compile(r"^(\d{1,2})\.[ \t]*(\d{1,2})(\.?)[ \t]*(\([ \t]*[월화수목금토일](?:요일)?[ \t]*\))?(?=$|[ \t~～∼\-–(,])")
+RE_LINE_DATE_YY = re.compile(r"^\d{2}\.[ \t]*(\d{1,2})\.[ \t]*(\d{1,2})\.")  # '26. 12. 15.'
+
+
+def _line_starts_with_date(stripped: str, next_index: int) -> bool:
+    """'12. 15.(화) 행사', '12. 15. ~ 12. 17.'처럼 연도 없는 날짜로 시작하는 줄인지. 항목 번호 '12.'와 헷갈리지 않게 한다.
+    요일이 붙었으면 날짜로 보고, 요일이 없으면 첫 숫자가 이 단계의 다음 번호와 같을 때만 항목으로 남긴다."""
+    m = RE_LINE_DATE_YY.match(stripped)
+    if m and real_date(2024, int(m.group(1)), int(m.group(2))):
+        return True
+    m = RE_LINE_DATE.match(stripped)
+    if not m or real_date(2024, int(m.group(1)), int(m.group(2))) is None:
+        return False
+    if m.group(4):
+        return True
+    return bool(m.group(3)) and int(m.group(1)) != next_index
 
 
 def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Finding]:
@@ -298,6 +426,7 @@ def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Find
     counters: dict[int, int] = {}
     depth = 0
     special_seen = False
+    blank_seen = heading_seen = False  # 마지막 번호 항목 뒤로 빈 줄 / 빈 줄 다음의 항목 아닌 줄이 있었는지
     saved: tuple[dict[int, int], int] | None = None
     for li, line in enumerate(text.split("\n")):
         stripped = line.lstrip()
@@ -314,6 +443,11 @@ def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Find
             counters, depth = {}, 0  # 붙임 목록은 번호를 새로 시작
             offset += att.end()
             stripped = stripped[att.end():]
+        if _line_starts_with_date(stripped, (counters.get(1, 0) + 1) if depth >= 1 else 1):
+            continue  # 날짜로 시작하는 줄(일정표)은 항목이 아님
+        if not stripped:
+            blank_seen = True
+            continue
         for level, pat in LEVEL_PATTERNS:
             m = pat.match(stripped)
             if not m:
@@ -322,6 +456,9 @@ def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Find
             if idx is None:
                 break
             tok = m.group(0).strip()
+            if level == 1 and idx == 1 and counters.get(1, 0) >= 1 and heading_seen:
+                counters, depth, saved = {}, 0, None  # 빈 줄과 제목 줄 뒤에 '1.'부터 다시 시작한 둘째 목록은 새 목록으로 본다
+            blank_seen = heading_seen = False
             if saved is not None and level <= saved[1]:
                 prev_counters, prev_depth = saved
                 if prev_counters.get(level, 0) + 1 == idx:  # 글머리표 앞 번호를 그대로 이음
@@ -344,6 +481,9 @@ def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Find
                 del counters[deeper]
             depth = level
             break
+        else:
+            if blank_seen:
+                heading_seen = True  # 빈 줄 뒤에 온, 항목이 아닌 줄(제목·설명 문단)
     return out
 
 
@@ -414,6 +554,41 @@ def check_amounts(text: str, starts: list[int], kind: str) -> list[Finding]:
 # ---------------------------------------------------------------- 끝 · 붙임
 RE_END = re.compile(r"(\S?)([ \t]{0,40})((?:끝[ \t]{0,3})+)\.?[ \t]{0,40}(?=\r?$)", re.M)  # 공백 길이를 묶어 긴 공백에서 느려지지 않게
 CLOSING_CUES = re.compile(r"^\s*(수신자|기안자|검토자|협조자|결재|시행\s|접수\s|우\s*\d|전화|전송|/|공개|비공개|부분공개)")
+RE_END_DUP_BEFORE = re.compile(r"끝[ \t]{0,3}\.[ \t]{0,3}$")  # '끝. 끝.'의 앞쪽 '끝.'
+END_DUP_WINDOW = 10
+END_DUP_MAX = 5
+# 발신명의: '○○시장', '행정안전부장관', '△△초등학교장 (직인생략)'처럼 직위·기관 이름만 있는 짧은 줄
+RE_SENDER = re.compile(
+    r"^[가-힣○◯〇ㅇ△□·ㆍ]{2,30}?(장|장관|교육감|군수|지사|대표|대표이사|총재|위원회)"
+    r"(?:[(\[]?(?:직인생략|직인|관인생략|관인|인)[)\]]?)?$"
+    r"|^[(\[]?(?:직인생략|직인|관인생략|관인)[)\]]?$")  # 직인 표시만 있는 줄
+SENDER_MAX_LINES = 3
+
+
+def _sender_line(line: str) -> bool:
+    return bool(RE_SENDER.match(re.sub(r"[ \t]+", "", line)))  # '○ ○ 군 수'처럼 띄어 쓴 이름도
+
+
+def _body_last_line(lines: list[str]) -> int | None:
+    """본문(붙임 포함)의 마지막 줄 번호 — 수신자·기안자 같은 끝맺음 줄과 그 앞의 발신명의 줄은 뺀다."""
+    body_last = None
+    for i, ln in enumerate(lines):
+        if CLOSING_CUES.match(ln):
+            break
+        if ln.strip():
+            body_last = i
+    if body_last is None:
+        return None
+    # 본문 뒤에 붙은 발신명의('○○시장')는 본문이 아니다: 앞에 본문 줄이 남아 있을 때만 건너뛴다.
+    last = body_last
+    for _ in range(SENDER_MAX_LINES):
+        if not _sender_line(lines[last]):
+            break
+        prev = next((j for j in range(last - 1, -1, -1) if lines[j].strip()), None)
+        if prev is None:
+            return body_last
+        last = prev
+    return last
 
 
 def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
@@ -422,19 +597,26 @@ def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
     out = []
     found = False
     lines = text.split("\n")
-    body_last = None  # 본문(붙임 포함)의 마지막 줄 — 수신자·기안자 같은 끝맺음 줄 앞까지
-    for i, ln in enumerate(lines):
-        if CLOSING_CUES.match(ln):
-            break
-        if ln.strip():
-            body_last = i
+    body_last = _body_last_line(lines)
     for m in RE_END.finditer(text):
         if m.group(1) == "" and m.start() > 0 and text[m.start() - 1] not in "\n":
             continue
         if body_last is not None and _line_of(starts, m.start()) - 1 != body_last:
             continue  # 중간 줄의 '회의 끝'은 끝 표시가 아님: 본문 마지막 줄만 본다
         found = True
-        if m.group(3).count("끝") > 1:
+        line_start = starts[_line_of(starts, m.start()) - 1]
+        s0 = m.start(3)
+        for _ in range(END_DUP_MAX):  # '끝. 끝.'처럼 온점을 찍고 되풀이한 끝(짧은 창만 보아 긴 줄에서도 빠르게)
+            lo = max(line_start, s0 - END_DUP_WINDOW)
+            d = RE_END_DUP_BEFORE.search(text[lo:s0])
+            if not d:
+                break
+            s0 = lo + d.start()
+        dup = s0 < m.start(3)
+        if dup:
+            out.append(Finding("END-02", _line_of(starts, m.start()), s0, m.end(), text[s0:m.end()].strip(),
+                               "끝.", HIGH, "“끝”이 두 번 적혀 있습니다. 한 번만 씁니다.", True))
+        elif m.group(3).count("끝") > 1:
             out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
                                m.group(1) + "  끝.", HIGH, "“끝”이 두 번 적혀 있습니다. 한 번만 씁니다.", True))
         elif m.group(1) and m.group(2) == "":

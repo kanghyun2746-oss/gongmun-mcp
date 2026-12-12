@@ -15,6 +15,13 @@ import gongmun
 REF_ROWS_MAX = 20
 FINDINGS_ROWS_MAX = 40
 REASON_MAX = 40
+MAX_DOC_CHARS = 100_000  # 한 번에 받는 문서 길이 상한(공문 한 건은 이보다 훨씬 짧다). 넘으면 검사하지 않고 한국어로 안내
+TOO_LONG_MSG = f"문서가 너무 깁니다(상한 {MAX_DOC_CHARS:,}자). 문서 한 건씩 나누어 넣어 주세요."
+AMOUNT_HELP = "금액은 0 이상 9,999,999,999,999,999 이하의 정수(원 단위)만 바꿀 수 있습니다. 예: 113560"
+
+
+def _too_long(text: object) -> bool:
+    return isinstance(text, str) and len(text) > MAX_DOC_CHARS
 
 
 def _cell(s: str, n: int = 30) -> str:
@@ -104,6 +111,8 @@ def check_official_document(text: str, kind: str = "공문", strict: bool = Fals
     결과의 result_table_markdown을 먼저 그대로 보여 주세요(조문 번호·고친 표현은 한 글자도 바꾸지 말고 그대로 인용).
     kind: '공문'(기안문·시행문, 기본값) | '보도자료' | '일반'.
     strict: True면 AI·IT·SNS처럼 널리 쓰는 약어도 '제안'으로 지적(국어원 평가 기준에 맞춰 엄격하게)."""
+    if _too_long(text):
+        return {"error": TOO_LONG_MSG, "result_table_markdown": TOO_LONG_MSG, "summary": TOO_LONG_MSG}
     return _compact_check(gongmun.check_document(text, kind, strict))
 
 
@@ -112,6 +121,8 @@ def fix_official_document(text: str, kind: str = "공문") -> dict:
     """확신도 높은 서식 위반(날짜·시각·항목 순서·금액 한글 병기·'끝')만 자동으로 고친 문서를 돌려주고,
     사람이 확인해야 할 것(쉬운 말 바꾸기, 약어 풀이, 금액 불일치, 붙임 수량 등)은 needs_human_review 목록으로 따로 줍니다.
     fixed_text를 고치지 말고 그대로 보여 주고, needs_human_review 항목은 사용자가 요청하기 전에는 반영하지 마세요."""
+    if _too_long(text):
+        return {"error": TOO_LONG_MSG, "fixed_text": "", "applied": [], "needs_human_review": [], "note": TOO_LONG_MSG}
     return _compact_fix(gongmun.fix_document(text, kind))
 
 
@@ -135,7 +146,12 @@ def find_plain_word(word: str) -> dict:
 def format_amount(amount: int) -> str:
     """금액을 공문서 법정 표기로 바꿉니다. 예: 113560 → 금113,560원(금일십일만삼천오백육십원).
     0 이상 9,999,999,999,999,999(약 1경) 이하 정수만 받습니다."""
-    return gongmun.format_amount(amount)
+    if isinstance(amount, bool) or not isinstance(amount, int) or not 0 <= amount < 10**16:
+        return AMOUNT_HELP  # 너무 큰 수는 그대로 되읊지 않는다(수천 자리 숫자에서 영어 예외가 나던 것)
+    try:
+        return gongmun.format_amount(amount)
+    except (ValueError, TypeError, OverflowError):
+        return AMOUNT_HELP
 
 
 @mcp.tool()

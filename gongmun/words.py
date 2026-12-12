@@ -161,6 +161,8 @@ def check_words(text: str, strict: bool = False) -> list[Finding]:
             seg = toks[i:i + n]
             if n > 1 and any(text[seg[k][2]:seg[k + 1][1]].strip() for k in range(n - 1)):
                 continue  # 어절 사이에 공백 말고 다른 글자가 있으면 이어 보지 않음
+            if n > 1 and seg[0][1] > 0 and text[seg[0][1] - 1].isdigit():
+                continue  # '10시 소등'의 '시'처럼 숫자에 붙은 단위는 다음 어절과 이어 보지 않음('시소' 오탐)
             joined = "".join(t[0] for t in seg)
             for cand in (joined, _strip_josa(joined)):
                 e = entries.get(cand)
