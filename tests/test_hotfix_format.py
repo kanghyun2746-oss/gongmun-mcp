@@ -153,3 +153,82 @@ def test_hotfix_rules_stay_fast_on_long_input() -> None:
 def test_sender_name_with_seal_line() -> None:
     text = "1. 안내합니다.\n붙임  계획서 1부.  끝.\n\n○○초등학교장\n(직인생략)\n\n수신자  학부모"
     assert not _findings(text, "END-01") and _fixed(text) == text
+
+
+# ---------------------------------------------------------------- 독립 심사 재검(119개 입력)에서 나온 회귀·공통 오류
+ITEMS_1_TO_9 = "".join(f"{i}. 항목\n" for i in range(1, 10))
+
+
+@pytest.mark.parametrize("line10", ["10. 12. 31.까지 결과를 제출한다.", "10. 1. 1.부터 시행한다."])
+def test_item_ten_followed_by_a_date_stays_an_item(line10: str) -> None:
+    text = ITEMS_1_TO_9 + line10 + "\n11. 그 밖의 사항은 따로 정한다.\n  끝."
+    assert not _findings(text, "ITEM-02") and _fixed(text) == text
+
+
+def test_bullet_hyphen_on_next_line_is_not_a_time_range() -> None:
+    text = "1. 접수 마감: 오후 6시\n- 9시 이전 접수분은 당일 처리합니다.\n  끝."
+    assert _fixed(text) == "1. 접수 마감: 18:00\n- 9시 이전 접수분은 당일 처리합니다.\n  끝."
+
+
+@pytest.mark.parametrize("text, want", [
+    ("1. 일시 2026. 12. 15.(화)\n2. 장소 시청 대회의장", "1. 일시 2026. 12. 15.(화)\n2. 장소 시청 대회의장  끝."),
+    ("1. 안내합니다.\n참석 대상\n각 부서장", "1. 안내합니다.\n참석 대상\n각 부서장  끝."),
+])
+def test_body_line_ending_like_a_title_is_not_a_sender(text: str, want: str) -> None:
+    assert _fixed(text) == want
+
+
+def test_date_ranges_are_fixed_on_both_sides_or_not_at_all() -> None:
+    text = "신청: 2026.12.1-2026.12.15, 운영: 2026/12/15-2026/12/20, 2026-12-01-2026-12-15  끝."
+    assert _fixed(text) == ("신청: 2026. 12. 1.-2026. 12. 15., 운영: 2026. 12. 15.-2026. 12. 20., "
+                            "2026. 12. 1.-2026. 12. 15.  끝.")
+
+
+@pytest.mark.parametrize("text", [
+    "교육 기간: 2026. 12. 15.-12. 20.\n접수: 2026. 12. 1.-2026. 12. 10.  끝.",
+    "기준일: 2026. 12. 15./2026. 12. 16. 중 택일, 2026. 12. 15.-16.  끝.",
+])
+def test_correct_dates_before_hyphen_or_slash_are_left_alone(text: str) -> None:
+    assert _fixed(text) == text and ".." not in _fixed(text)
+
+
+@pytest.mark.parametrize("text", [
+    "문의 사항은 아래로 연락하여 주시기 바랍니다.\n전화: 02-123-4567\n전자우편: abc@korea.kr  끝.",
+    "신청 안내\n접수 기간: 2026. 12. 15.(화)~12. 20.(일)\n접수 방법: 전자우편\n시행 시기: 2027. 1. 1.  끝.",
+    "협조하여 주시기 바랍니다.  끝.\n\n국무총리",
+    "협조하여 주시기 바랍니다.  끝.\n\nOO시장",
+    "협조하여 주시기 바랍니다.  끝.\n\n(주)한빛 대표이사",
+    "협조하여 주시기 바랍니다.  끝.\n\n○○시장 홍길동",
+    "협조하여 주시기 바랍니다.  끝.\n\n○○대학교 총장 (직인생략)",
+    "협조하여 주시기 바랍니다.  끝.\n\n서울특별시 ○○구청장\n(직인생략)\n\n수신자 각 동장",
+    "협조하여 주시기 바랍니다.  끝.\n\n※ 문의: 총무과 김철수(02-123-4567)",
+    "협조하여 주시기 바랍니다.\u00a0끝.",
+    "협조하여 주시기 바랍니다.\u3000끝.",
+    "안내합니다." + " " * 200 + "끝.",
+])
+def test_end_mark_is_never_added_twice(text: str) -> None:
+    assert not _findings(text, "END-01")
+    assert _fixed(text) == text
+
+
+def test_end_word_in_running_text_is_still_not_an_end_mark() -> None:
+    text = "사업이 올해 말로 끝. 내년부터는 새 사업을 시작합니다.\n자세한 내용은 붙임을 참고하시기 바랍니다."
+    assert _fixed(text) == text + "  끝."
+
+
+def test_many_repeated_end_marks_fixed_in_one_pass() -> None:
+    once = _fixed("안내합니다. " + "끝. " * 300)
+    assert once.count("끝") == 1 and _fixed(once) == once
+
+
+@pytest.mark.parametrize("text", [
+    "1. 목적\n2. 대상\n3. 방법\n\n세부 일정\n1. 12. 15.(화) 접수 시작\n2. 서류 심사\n3. 12. 24.(목) 결과 발표\n  끝.",
+    "1. 대상\n  가. 본청\n  나. 사업소\n\n제출 방법\n  가. 서면\n  나. 온라인\n  끝.",
+])
+def test_second_list_after_heading_is_not_renumbered(text: str) -> None:
+    assert not _findings(text, "ITEM-02") and _fixed(text) == text
+
+
+def test_repeated_end_mark_glued_to_text_is_fixed_in_one_pass() -> None:
+    once = _fixed("1. 안내합니다.끝. 끝.")
+    assert once == "1. 안내합니다.  끝." and _fixed(once) == once

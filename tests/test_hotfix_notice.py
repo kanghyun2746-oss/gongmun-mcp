@@ -145,7 +145,6 @@ def test_due_labels_are_read(label):
 
 @pytest.mark.parametrize("doc,expected", [
     ("납부기한 : 12.31(목)까지", "2026-12-31 (D-20, 연도가 없어 2026년으로 봄)"),
-    ("12/31 22시까지", "2026-12-31 (D-20, 연도가 없어 2026년으로 봄)"),
     ("12.20(일)까지", "2026-12-20 (D-9, 연도가 없어 2026년으로 봄)"),
     ("마감: 12/20(일) 18:00", "2026-12-20 (D-9, 연도가 없어 2026년으로 봄)"),
     ("26.12.31.까지", "2026-12-31 (D-20)"),
@@ -169,9 +168,68 @@ def test_numbers_that_are_not_dates(doc):
 
 
 # ---------------------------------------------------------------- 4. 연도 추정
-def test_yearless_deadline_prefers_the_coming_date():
-    assert when("12월 1일까지 기한 후 신청", "2026-06-01") == "- 언제까지: 2026-12-01 (D-183, 연도가 없어 2026년으로 봄)"
-    assert when("10월 11일까지 제출") == "- 언제까지: 2027-10-11 (D-304, 연도가 없어 2027년으로 봄)"
+def test_yearless_deadline_stays_nearest_year_with_a_hedge():
+    # v0.1.4와 같음: 지난 날짜로 추정되면 다음 해로 넘기지 않고 '연도 확인'을 붙인다(날짜를 지어내지 않는다).
+    assert when("납부기한: 6. 30.까지") == "- 언제까지: 2026-06-30 (164일 전으로 보임 — 연도 확인)"
+    assert when("10월 11일까지 제출") == "- 언제까지: 2026-10-11 (61일 전으로 보임 — 연도 확인)"
+    assert when("제출 기한: 10월 말까지") == "- 언제까지: 2026-10-31 (41일 전으로 보임 — 연도 확인)"
+    assert when("9월 말까지 신청") == "- 언제까지: 2026-09-30 (72일 전으로 보임 — 연도 확인)"
+
+
+# ---------------------------------------------------------------- 4-1. 독립 심사 2차 지적(2026-12-12): 지어낸 날짜 금지
+def test_weekday_must_match_the_year():
+    assert when("3.2(월)까지 제출") == "- 언제까지: 2026-03-02 (284일 전으로 보임 — 연도 확인)"  # 2027-03-02는 화요일
+    assert when("12.20(수)까지") == NONE and "다른 날짜" not in card("12.20(수)까지")  # 맞는 해가 없으면 읽지 않음
+
+
+@pytest.mark.parametrize("doc", ["수도요금은 12/31까지 납부 바랍니다.", "12/31 22시까지", "분할 납부는 기한 내 세액의 1/2까지 가능합니다.",
+                                 "마감 임박! 현재 정원의 2/3까지 찼습니다.", "재적 2/3(수) 이상 찬성 시 마감", "신청은 정원의 1/2(화)까지",
+                                 "모바일 앱(버전 25.3.1 이상)에서 납부할 수 있습니다.", "버전 25.3.1. 이상 신청 가능", "v26.1.2. 까지 지원"])
+def test_fractions_versions_and_bare_slash_dates_are_not_dates(doc):
+    assert when(doc) == NONE and "다른 날짜" not in card(doc)
+
+
+def test_due_cue_does_not_leak_to_the_next_line():
+    doc = "납기 후 연체료 2% 가산\n검침일: 12. 5.\n사용기간: 11. 1. ~ 11. 30."
+    assert when(doc) == NONE
+    assert when("납기 후 금액: 2027. 1. 15.") == NONE
+
+
+def test_only_the_date_next_to_until_is_the_deadline_for_bare_dates():
+    doc = "10.3(토) 체육대회 사진 신청은 12/18(금)까지"
+    assert when(doc) == "- 언제까지: 2026-12-18 (D-7, 연도가 없어 2026년으로 봄)"
+    assert "2026-10-03" in other(doc)
+    doc2 = "12/31까지 납부하지 않으면 미납 시 1/10(일) 단수 예정"
+    assert when(doc2) == NONE and "2027-01-10" in other(doc2)
+
+
+def test_contact_lines_with_reference_words_keep_real_phones():
+    for ln in ["관리번호 2026-0012 담당 042-611-2114", "고지번호 123456 (문의 126)", "문의 126",
+               "사업자등록번호 123-45-67890 대표전화 1588-1300", "고시 제2026-12호 관련 문의처 (042) 611-2114"]:
+        assert run(ln)["todo_card"]["contacts"] == [ln]
+
+
+@pytest.mark.parametrize("doc", [
+    "[Web발신] [유성구청] 주민세 납부기한은 12.31(목)입니다. 위택스 또는 ARS 142211로 납부하세요.",
+    "[Web발신] [국민건강보험] 올해 건강검진을 아직 받지 않으셨습니다. 12.31(목)까지 받으세요. 문의 1577-1000",
+    "[Web발신] [우체국] 등기우편 배달 예정(12.14). 부재 시 우체국 보관. 문의 1588-1300",
+])
+def test_official_looking_sms_without_short_link_gets_no_caution(doc):
+    assert "주의:" not in card(doc)
+
+
+def test_due_label_marks_only_the_date_right_after_it():
+    doc = "전기요금 청구서 사용기간 2026.11.01~2026.11.30 납기일 2026.12.25 청구금액 48,210원 고객센터 123"
+    assert when(doc) == "- 언제까지: 2026-12-25 (D-14)"
+    doc2 = "25. 1. 1. 개정 / 납부기한 26. 12. 31."
+    assert when(doc2) == "- 언제까지: 2026-12-31 (D-20)" and "2025-01-01" in other(doc2)
+    doc3 = "관리비 납부 안내\n납기일: 12.31(목)\n납기 후 연체료 2% 가산\n사용기간: 11. 1. ~ 11. 30."
+    assert when(doc3) == "- 언제까지: 2026-12-31 (D-20, 연도가 없어 2026년으로 봄)"
+
+
+def test_item_number_plus_days_is_not_a_date():
+    assert "다른 날짜" not in card("3. 30일 이내에 이의신청을 할 수 있습니다.") and "2027-03-30" not in card("3. 30일 이내에 이의신청")
+    assert "다른 날짜" not in card("1. 10일 이내 납부")
 
 
 def test_recently_passed_yearless_deadline_stays_hedged():

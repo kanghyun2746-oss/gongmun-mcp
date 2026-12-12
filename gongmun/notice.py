@@ -36,7 +36,7 @@ _MON_ALT = "|".join([m.capitalize() for m in _MONTHS] + ["Jan", "Feb", "Mar", "A
                                                          "Sep", "Oct", "Nov", "Dec"])
 RE_EN_MDY = re.compile(rf"\b({_MON_ALT})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s*((?:19|20)\d{{2}}))?", re.I)
 RE_EN_DMY = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({_MON_ALT})\.?,?\s+((?:19|20)\d{{2}})\b", re.I)
-DEADLINE_CUE = re.compile(r"까지|기한|마감|이내|납부|납기|제출|신청|접수\s*기간|\b(?:by|until|due|deadline|no later than)\b", re.I)
+DEADLINE_CUE = re.compile(r"까지|기한|마감|이내|납부|제출|신청|접수\s*기간|\b(?:by|until|due|deadline|no later than)\b", re.I)
 # v0.1.5(독립 심사 3차): 지난 사실의 날짜(신청일·발급일·부과일 등)와 기산일은 기한이 아니다. 생년월일은 카드에 싣지 않는다.
 FACT_BEFORE = re.compile(r"(?:(?:신청|접수|결정|처분|발급|발행|고지|통지|작성|시행|부과|위반|교부|송달|수령|등록)\s*(?:일자|일시|일)"
                          r"|(?:납부|신청|접수)하신\s*(?:날짜|날|일자))\s*[:：]?\s*\(?\s*$")
@@ -52,26 +52,34 @@ RELATIVE_MAX = 3
 # 연도 없는 '12.31(목)까지'·'12/31까지', 두 자리 연도('26. 12. 31.), 'N월 말일까지'
 _WD = r"\(\s*[월화수목금토일](?:요일)?\s*\)"
 _TM = r"(?:(?:오전|오후)?\s*\d{1,2}\s*(?:시(?:\s*\d{1,2}\s*분)?|:\d{2}))"
-RE_MD_BARE = re.compile(rf"(?<![\d.,/\-])(\d{{1,2}})\s*[./]\s*(\d{{1,2}})(?![\d./])(?=\s*{_WD}|\s*{_TM}?\s*까지)")
-BARE_LABEL = re.compile(r"납기|기한|마감")
-RE_YY = re.compile(r"(?<![\d.'’])['’]?(\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})(?!\d)\s*\.?")
+RE_MD_BARE = re.compile(rf"(?<![\d.,/\-])(\d{{1,2}})\s*[./]\s*(\d{{1,2}})(?![\d./])\s*\(\s*([월화수목금토일])(?:요일)?\s*\)")
+LINE_CUE = re.compile(r"납기일|납기\s*[:：]|납기\s*내")  # 같은 줄의 날짜에만 쓰는 단서('납기 후'는 아님)
+WEEKDAYS = "월화수목금토일"
+BARE_DUE_AFTER = re.compile(rf"\s*{_WD}\s*{_TM}?\s*까지")
+BARE_DUE_BEFORE = re.compile(r"(?:납기일|납부\s*기한|기한|마감일?|납기\s*내(?:\s*금액)?|납기)\s*(?:은|는)?\s*[:：]?\s*\(?\s*$")
+FRACTION_AFTER = re.compile(rf"\s*{_WD}\s*(?:이상|이하|초과|미만|찬성)")
+RE_YY = re.compile(r"(?<![\d.'’vV])(?:['’](\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})(?!\d)\s*\.?"
+                   r"|(\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.(?!\d))")
+YY_NOT_BEFORE = re.compile(r"(?:버전|version|ver\.?)\s*$", re.I)
+ITEM_DAYS = re.compile(r"\s*\d{1,2}\s*\.\s*\d{1,2}\s*일")  # 줄 첫머리 '3. 30일 이내' — 항목 번호 + N일
 RE_YY_KO = re.compile(r"(?<!\d)['’]?(\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
 RE_MONTH_END = re.compile(r"(?:(?<!\d)((?:19|20)\d{2})\s*년\s*)?(?:(?<!\d)(\d{1,2})\s*월|(이달|이번\s*달))\s*말일?(?=\s*까지)")
 YEAR_WORD = re.compile(r"(내년|명년|다음\s*해|올해|금년|작년|지난해)\s*$")
 YEAR_WORD_OFFSET = {"내년": 1, "명년": 1, "다음해": 1, "올해": 0, "금년": 0, "작년": -1, "지난해": -1}
 RANGE_END_WINDOW = 60
 TAIL_WINDOW = 64  # 날짜 뒤 꼬리(요일·시각·'까지')를 보는 범위 — 긴 공백 줄에서 정규식이 폭주하지 않게
-PAST_DUE_MAX = 60  # 연도 없는 기한이 이보다 오래 전으로 추정되면 앞으로 올 날짜로 본다
 YY_BACK, YY_AHEAD = 3, 10  # 두 자리 연도로 읽는 범위(기준 연도 -3 ~ +10)
 TIME_TAIL = re.compile(r"\s*(?:오전|오후|낮|밤|저녁)?\s*\d{1,2}\s*(?::\d{2}|시)")
 OPEN_RANGE = re.compile(rf"\s*(?:\([^)\n]{{1,15}}\))?\s*{_TM}?\s*[~～∼]\s*(?=[가-힣])")
 # 문의처: 전화번호 꼴만. 계좌·전자납부·고시·문서 번호 줄은 뺀다.
-NOT_CONTACT = re.compile(r"계좌|예금주|전자\s*납부\s*번호|사업자\s*등록\s*번호|고시\s*제|문서\s*번호|납부\s*번호|고지\s*번호|관리\s*번호")
+NOT_CONTACT = re.compile(r"계좌|예금주|전자\s*납부\s*번호")  # 이 줄의 숫자 묶음은 전화번호가 아님
+REF_NUMBER = re.compile(r"사업자\s*등록\s*번호|고시\s*제|문서\s*번호|납부\s*번호|고지\s*번호|관리\s*번호")
+STRICT_PHONE = re.compile(r"(?<![\d\-])(?:0\d{1,2}-\d{3,4}-\d{4}|\(0\d{1,2}\)\s*\d{3,4}-\d{4}|1[5689]\d{2}-\d{4})(?![\d\-])")
 MAX_CHARS = 100_000
 TOO_LONG_MSG = f"문서가 너무 깁니다(상한 {MAX_CHARS:,}자). 받은 안내문·고지서 한 건의 글만 붙여 넣어 주세요."
 CARD_DUE_MAX, CARD_DOC_MAX, CARD_CONTACT_MAX = 12, 20, 10  # 카드에 싣는 항목 수(넘으면 '외 N' 표시)
 LIST_MAX = 50  # 반환 목록 상한
-SCAM_LINK = re.compile(r"(?:bit\.ly|han\.gl|me2\.do|vo\.la|url\.kr|zrr\.kr|buly\.kr|tinyurl\.com|t\.co|is\.gd|goo\.gl)/|\[(?:Web발신|국제발신|국외발신)\]", re.I)
+SCAM_LINK = re.compile(r"(?:bit\.ly|han\.gl|me2\.do|vo\.la|url\.kr|zrr\.kr|buly\.kr|tinyurl\.com|t\.co|is\.gd|goo\.gl)/", re.I)
 SCAM_WORD = re.compile(r"납부|미납|환급|과태료|범칙금|입금|계좌|압류|체납|택배|반송|주소\s*확인|결제")
 CAUTION = ("주의: 문자로 온 납부·환급·택배 안내는 기관을 사칭한 것일 수 있습니다. "
            "문자 속 주소나 전화번호 대신 기관 대표 번호나 공식 누리집에서 확인하세요.")
@@ -120,8 +128,10 @@ def _has_phone(line: str) -> bool:
 
 def _is_contact(line: str) -> bool:
     if CONTACT_CUE.search(line):
-        return not NOT_CONTACT.search(line) or bool(_phones(line))
-    return bool(_phones(line)) and not NOT_CONTACT.search(line)
+        return True  # '문의 126'처럼 단서가 있는 줄은 그대로 싣는다
+    if NOT_CONTACT.search(line) or not _phones(line):
+        return False
+    return not REF_NUMBER.search(line) or bool(STRICT_PHONE.search(line))
 
 
 def _kst_today() -> dt.date:
@@ -219,17 +229,24 @@ def _date_entry(line: str, end: int, cue: bool, base: dt.date, day: dt.date | No
     return entry
 
 
-def _yearless(line: str, start: int, base: dt.date, month: int, day: int, due: bool) -> dt.date | None:
-    """연도 없는 월·일. '내년·올해·작년'이 앞에 있으면 그 해, 기한이면 너무 오래 지난 날짜 대신 앞으로 올 날짜."""
+def _yearless(line: str, start: int, base: dt.date, month: int, day: int) -> dt.date | None:
+    """연도 없는 월·일: '내년·올해·작년'이 바로 앞에 있으면 그 해, 아니면 기준일에 가장 가까운 해(v0.1.4와 같음)."""
     w = YEAR_WORD.search(line[max(0, start - 8):start])
     if w:
         return real_date(base.year + YEAR_WORD_OFFSET[re.sub(r"\s+", "", w.group(1))], month, day)
-    got = _nearest_year(base, month, day)
-    if due and got is not None and (base - got).days > PAST_DUE_MAX:
-        for y in range(got.year + 1, got.year + 9):
-            if (nxt := real_date(y, month, day)) is not None:
-                return nxt
-    return got
+    return _nearest_year(base, month, day)
+
+
+def _weekday_year(base: dt.date, month: int, day: int, weekday: str) -> dt.date | None:
+    """요일이 붙은 연도 없는 날짜: 기준 연도 -1~+1 중 요일이 맞는 해(여럿이면 기준일에 가장 가까운 날). 없으면 None."""
+    want = WEEKDAYS.index(weekday)
+    cands = [d for y in range(base.year - 1, base.year + 2) if (d := real_date(y, month, day)) and d.weekday() == want]
+    return min(cands, key=lambda d: (abs((d - base).days), d < base)) if cands else None
+
+
+def _nearest_month_end(base: dt.date, month: int) -> dt.date | None:
+    cands = [d for y in range(base.year - 1, base.year + 2) if (d := _month_last(y, month))]
+    return min(cands, key=lambda d: (abs((d - base).days), d < base)) if cands else None
 
 
 def _month_last(year: int, month: int) -> dt.date | None:
@@ -245,7 +262,18 @@ def _deadlines(text: str, base: dt.date) -> list[dict]:
     relative: list[str] = []
     for line in text.split("\n"):
         # 이 줄에 단서가 없어도 바로 위 짧은 제목 줄('신청기간')에 있으면 그 기간의 날짜로 본다.
-        cue = bool(DEADLINE_CUE.search(line)) or (len(prev) <= HEADING_MAX and bool(DEADLINE_CUE.search(prev)))
+        general = bool(DEADLINE_CUE.search(line)) or (len(prev) <= HEADING_MAX and bool(DEADLINE_CUE.search(prev)))
+        line_only = not general and bool(LINE_CUE.search(line))  # '납기일 2026.12.25'처럼 이 줄에만 있는 단서
+
+        def label_before(s: int) -> bool:
+            return bool(BARE_DUE_BEFORE.search(line[max(0, s - 14):s]))
+
+        def cue_at(s: int) -> bool:  # '납기' 단서는 바로 뒤의 날짜 하나에만
+            return general or (line_only and label_before(s))
+
+        def strict_at(s: int, e: int) -> bool:  # 새로 읽는 표기는 '까지'가 바로 뒤에 붙거나 기한 낱말 바로 뒤일 때만 기한
+            return bool(DUE_AFTER.match(line, e, e + TAIL_WINDOW)) or label_before(s)
+
         if line.strip():
             prev = line.strip()
         shown = line.strip()[:80]  # 줄마다 한 번만(긴 줄에서 느려지지 않게)
@@ -267,19 +295,22 @@ def _deadlines(text: str, base: dt.date) -> list[dict]:
             if _is_start(line, m.end()) and (sd := real_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))):
                 starts.append((m.end(), sd))
             day = real_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            found.append(_date_entry(line, m.end(), cue, base, day, m.group(0), False, shown))
+            found.append(_date_entry(line, m.end(), cue_at(m.start()), base, day, m.group(0), False, shown))
         for rx in (RE_YY, RE_YY_KO):  # 두 자리 연도: 기준 연도 근처일 때만
             for m in rx.finditer(line):
-                year = 2000 + int(m.group(1))
+                yy, mo_, dd = [g for g in m.groups() if g is not None]
+                year = 2000 + int(yy)
                 if not free(*m.span()) or not base.year - YY_BACK <= year <= base.year + YY_AHEAD:
                     continue
-                day = real_date(year, int(m.group(2)), int(m.group(3)))
+                if YY_NOT_BEFORE.search(line[max(0, m.start() - 10):m.start()]):
+                    continue  # '버전 25.3.1.'
+                day = real_date(year, int(mo_), int(dd))
                 if day is None:
                     continue
                 take(*m.span())
                 if _is_start(line, m.end()):
                     starts.append((m.end(), day))
-                found.append(_date_entry(line, m.end(), cue, base, day, m.group(0), False, shown))
+                found.append(_date_entry(line, m.end(), strict_at(*m.span()), base, day, m.group(0), False, shown))
         for m in RE_MONTH_END.finditer(line):  # 'N월 말일까지', '이달 말까지'
             if not free(*m.span()):
                 continue
@@ -288,10 +319,13 @@ def _deadlines(text: str, base: dt.date) -> list[dict]:
             elif m.group(1):
                 day, inferred = _month_last(int(m.group(1)), int(m.group(2))), False
             else:
-                first = _yearless(line, m.start(), base, int(m.group(2)), 1, True) if 1 <= int(m.group(2)) <= 12 else None
-                day, inferred = (_month_last(first.year, first.month) if first else None), True
-                if day is not None and (base - day).days <= PAST_DUE_MAX < (base - first).days:
-                    day = _month_last(first.year - 1, first.month) or day  # 첫날 기준으로 한 해 밀렸으면 되돌림
+                mo = int(m.group(2))
+                w = YEAR_WORD.search(line[max(0, m.start() - 8):m.start()])
+                if w and 1 <= mo <= 12:
+                    day = _month_last(base.year + YEAR_WORD_OFFSET[re.sub(r"\s+", "", w.group(1))], mo)
+                else:
+                    day = _nearest_month_end(base, mo)  # 가장 가까운 해(지났으면 '연도 확인'이 붙는다)
+                inferred = True
             if day is None:
                 continue
             take(*m.span())
@@ -300,29 +334,30 @@ def _deadlines(text: str, base: dt.date) -> list[dict]:
             if free(*m.span()):
                 take(*m.span())
                 day = real_date(int(m.group(3)), _month_no(m.group(2)), int(m.group(1)))
-                found.append(_date_entry(line, m.end(), cue, base, day, m.group(0), False, shown))
+                found.append(_date_entry(line, m.end(), cue_at(m.start()), base, day, m.group(0), False, shown))
         for m in RE_EN_MDY.finditer(line):
             if not free(*m.span()):
                 continue
             take(*m.span())
             mo, d = _month_no(m.group(1)), int(m.group(2))
             if m.group(3):
-                found.append(_date_entry(line, m.end(), cue, base, real_date(int(m.group(3)), mo, d), m.group(0),
+                found.append(_date_entry(line, m.end(), cue_at(m.start()), base, real_date(int(m.group(3)), mo, d), m.group(0),
                                          False, shown))
             elif (day := _nearest_year(base, mo, d)) is not None:
-                found.append(_date_entry(line, m.end(), cue, base, day, m.group(0), True, shown))
+                found.append(_date_entry(line, m.end(), cue_at(m.start()), base, day, m.group(0), True, shown))
         for m in RE_MD.finditer(line):
             if not free(*m.span()):
                 continue
             take(*m.span())
+            if not line[:m.start()].strip() and "월" not in m.group(0) and ITEM_DAYS.match(line):
+                continue  # 줄 첫머리 '3. 30일 이내에'는 항목 번호 + 30일
             mo, d = int(m.group(1)), int(m.group(2))
             before = [st for st in starts if st[0] <= m.start()]
             prior = [before[-1][1]] if before else []
             if before:
                 starts.remove(before[-1])  # 시작일은 바로 다음 날짜(그 범위의 끝날) 하나에만 쓴다
             is_start = _is_start(line, m.end())
-            due = cue and not is_start and not prior and _fact_kind(line, m.start(), m.end()) is None
-            day = _yearless(line, m.start(), base, mo, d, due)
+            day = _yearless(line, m.start(), base, mo, d)
             if day is not None and prior:  # '2026. 6. 15. ~ 12. 31.'의 끝날은 시작일의 해(넘어가면 다음 해)
                 day = real_date(prior[-1].year, mo, d) or day
                 if day < prior[-1]:
@@ -333,25 +368,27 @@ def _deadlines(text: str, base: dt.date) -> list[dict]:
                 starts.append((m.end(), day))
             if day is None:
                 if "월" in m.group(0):  # '13월 45일'처럼 글자로 쓴 없는 날짜만 알림('1. 2.' 같은 번호는 무시)
-                    found.append(_date_entry(line, m.end(), cue, base, None, m.group(0), True, shown))
+                    found.append(_date_entry(line, m.end(), cue_at(m.start()), base, None, m.group(0), True, shown))
                 continue
-            entry = _date_entry(line, m.end(), cue, base, day, m.group(0), True, shown)
+            entry = _date_entry(line, m.end(), cue_at(m.start()), base, day, m.group(0), True, shown)
             if entry and ranged and day is not None:
                 entry["note"] = f"연도가 없어 앞 시작일에 이어지는 {day.year}년으로 봄"
             found.append(entry)
-        if "까지" in line or "(" in line:
-            for m in RE_MD_BARE.finditer(line):  # '12.31(목)까지', '12/31 22시까지'
+        if "(" in line:
+            for m in RE_MD_BARE.finditer(line):  # '12.31(목)까지', '2/10(수)' — 요일이 붙고 그 요일이 맞는 해가 있을 때만
                 if not free(*m.span()):
                     continue
-                tail = line[m.end():m.end() + 24]
-                if not (re.match(rf"\s*{_WD}", tail) or re.match(rf"\s*{_TM}\s*까지", tail) or BARE_LABEL.search(line)):
-                    continue  # '버전 3.5까지', '정원의 1/2까지'는 날짜가 아님
-                is_due = cue or bool(re.match(rf"\s*(?:{_WD})?\s*{_TM}?\s*까지", tail))
-                day = _yearless(line, m.start(), base, int(m.group(1)), int(m.group(2)), is_due)
+                num_end = line.rfind("(", m.start(), m.start(3))
+                num_end = len(line[:num_end].rstrip())
+                if FRACTION_AFTER.match(line, num_end, num_end + TAIL_WINDOW) or line[:m.start()].rstrip().endswith("의"):
+                    continue  # '2/3(수) 이상 찬성', '세액의 1/2'는 분수
+                day = _weekday_year(base, int(m.group(1)), int(m.group(2)), m.group(3))
                 if day is None:
                     continue
                 take(*m.span())
-                found.append(_date_entry(line, m.end(), is_due, base, day, m.group(0), True, shown))
+                is_due = bool(BARE_DUE_AFTER.match(line, num_end, num_end + TAIL_WINDOW)
+                              or BARE_DUE_BEFORE.search(line[max(0, m.start() - 12):m.start()]))
+                found.append(_date_entry(line, num_end, is_due, base, day, line[m.start():num_end], True, shown))
     # 같은 날짜는 한 번만(기한으로 잡힌 것을 남김)
     out: dict[str, dict] = {}
     for d in found:

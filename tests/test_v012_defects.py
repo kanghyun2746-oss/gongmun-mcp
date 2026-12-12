@@ -44,7 +44,7 @@ def displays(result):
 
 
 def test_engine_version_is_012():
-    assert ENGINE_VERSION == "0.1.6"
+    assert ENGINE_VERSION == "0.1.7"
 
 
 # ---------------------------------------------------------------- a. 연도 추정

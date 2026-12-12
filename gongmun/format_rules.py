@@ -145,7 +145,7 @@ def _weekday_check(text: str, starts: list[int], end: int, day: dt.date) -> Find
 
 # ---------------------------------------------------------------- 날짜
 RE_DATE_KOR = re.compile(r"((?:19|20)\d{2})[ \t]*년[ \t]*(\d{1,2})[ \t]*월[ \t]*(\d{1,2})[ \t]*일")  # 줄을 넘지 않음
-RE_DATE_SEP = re.compile(r"(?<![\d.])((?:19|20)\d{2})[ \t]*([.\-/])[ \t]*(\d{1,2})[ \t]*\2[ \t]*(\d{1,2})(\.?)(?!\d)(?![.\-/]\d)")
+RE_DATE_SEP = re.compile(r"(?<![\d.])((?:19|20)\d{2})[ \t]*([.\-/])[ \t]*(\d{1,2})[ \t]*\2[ \t]*(\d{1,2})(\.?)(?!\d)(?![.\-/](?!(?:19|20)\d{2}[ \t]*[.\-/])\d)")
 RE_MD_KOR = re.compile(r"(?<![년\d])(?<!년 )(\d{1,2})[ \t]*월[ \t]*(\d{1,2})[ \t]*일")
 
 
@@ -172,7 +172,7 @@ def _not_a_written_date(text: str, m: re.Match, url_spans: list[tuple[int, int]]
     before = text[max(0, m.start() - 2):m.start()]
     if before.endswith("_") or text[m.end():m.end() + 1] == "_":
         return True
-    if re.search(r"[가-힣A-Za-z0-9]-$", before):
+    if re.search(r"[가-힣A-Za-z]-$", before):
         return True
     right = m.end()
     limit = min(len(text), m.end() + FILE_EXT_LOOKAHEAD)
@@ -209,15 +209,18 @@ def check_dates(text: str, starts: list[int]) -> list[Finding]:
         if day is None:
             out.append(_impossible_date(starts, m))
             continue
-        wk = _weekday_check(text, starts, m.end(), day)
+        end, orig = m.end(), m.group(0)
+        if not m.group(5) and text[end:end + 1] == ".":
+            end, orig = end + 1, orig + "."  # '2026. 12. 15.-12. 20.'처럼 온점이 이미 있는 날짜: 온점을 겹쳐 찍지 않게 함께 본다
+        wk = _weekday_check(text, starts, end, day)
         if wk:
             out.append(wk)
         canon = _canon_date(y, mo, d)
-        if m.group(0) == canon:
+        if orig == canon:
             continue
-        msg = ("날짜는 연·월·일 글자 자리에 온점을 찍어 씁니다(마지막 온점 포함)." if not is_date_style_only(m.group(0)) else
+        msg = ("날짜는 연·월·일 글자 자리에 온점을 찍어 씁니다(마지막 온점 포함)." if not is_date_style_only(orig) else
                "온점 표기는 맞습니다. 온점 뒤 한 칸 띄우고 월·일 앞 0을 빼는 것은 조문이 아니라 행정업무운영 편람 예시를 따른 관행이라 '제안'입니다.")
-        out.append(Finding("DATE-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0), canon, MID, msg, True))
+        out.append(Finding("DATE-02", _line_of(starts, m.start()), m.start(), end, orig, canon, MID, msg, True))
     for m in RE_MD_KOR.finditer(text):
         mo, d = int(m.group(1)), int(m.group(2))
         if real_date(2024, mo, d) is None:  # 윤년 기준: 2월 29일은 있는 날짜
@@ -235,7 +238,7 @@ RE_TIME = re.compile(
 )
 
 
-RE_RANGE_GAP = re.compile(r"\s*(?:[~～∼\-–]|부터|에서)\s*")
+RE_RANGE_GAP = re.compile(r"[ \t]*(?:[~～∼\-–]|부터|에서)[ \t]*")  # 줄을 넘지 않음
 TIME_MSG = "시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30)."
 TIME_MSG_SOFT = ("시각은 24시각제 숫자와 쌍점으로 씁니다(예: 14:30). 다만 보도자료·안내문처럼 국민이 읽는 글에서는 "
                  "'오전 10시'가 더 쉬운 표기여서 참고로만 알립니다.")
@@ -403,15 +406,15 @@ def _marker_text(level: int, idx: int) -> str:
 
 
 RE_SPECIAL_MARK = re.compile(r"^[□■○●◦◎◇◆▶▷►ㆍ·※*\-–]")
-RE_LINE_DATE = re.compile(r"^(\d{1,2})\.[ \t]*(\d{1,2})(\.?)[ \t]*(\([ \t]*[월화수목금토일](?:요일)?[ \t]*\))?(?=$|[ \t~～∼\-–(,])")
-RE_LINE_DATE_YY = re.compile(r"^\d{2}\.[ \t]*(\d{1,2})\.[ \t]*(\d{1,2})\.")  # '26. 12. 15.'
+RE_LINE_DATE = re.compile(r"^(\d{1,2})\.[ \t]*(\d{1,2})(\.?)[ \t]*(\([ \t]*[월화수목금토일](?:요일)?[ \t]*\))?(?=$|[ \t~～∼\-–(,])(?![ \t]*\d{1,2}\.)")
+RE_LINE_DATE_YY = re.compile(r"^([23]\d)\.[ \t]*(\d{1,2})\.[ \t]*(\d{1,2})\.")  # '26. 12. 15.'
 
 
 def _line_starts_with_date(stripped: str, next_index: int) -> bool:
     """'12. 15.(화) 행사', '12. 15. ~ 12. 17.'처럼 연도 없는 날짜로 시작하는 줄인지. 항목 번호 '12.'와 헷갈리지 않게 한다.
     요일이 붙었으면 날짜로 보고, 요일이 없으면 첫 숫자가 이 단계의 다음 번호와 같을 때만 항목으로 남긴다."""
     m = RE_LINE_DATE_YY.match(stripped)
-    if m and real_date(2024, int(m.group(1)), int(m.group(2))):
+    if m and int(m.group(1)) != next_index and real_date(2024, int(m.group(2)), int(m.group(3))):
         return True
     m = RE_LINE_DATE.match(stripped)
     if not m or real_date(2024, int(m.group(1)), int(m.group(2))) is None:
@@ -456,8 +459,9 @@ def check_items(text: str, starts: list[int], kind: str = "공문") -> list[Find
             if idx is None:
                 break
             tok = m.group(0).strip()
-            if level == 1 and idx == 1 and counters.get(1, 0) >= 1 and heading_seen:
-                counters, depth, saved = {}, 0, None  # 빈 줄과 제목 줄 뒤에 '1.'부터 다시 시작한 둘째 목록은 새 목록으로 본다
+            if level in (1, 2) and idx == 1 and counters.get(level, 0) >= 1 and heading_seen and level <= depth:
+                # 빈 줄과 제목 줄 뒤에 '1.'(또는 '가.')부터 다시 시작한 둘째 목록은 새 목록으로 본다
+                counters, depth, saved = {k: v for k, v in counters.items() if k < level}, level - 1, None
             blank_seen = heading_seen = False
             if saved is not None and level <= saved[1]:
                 prev_counters, prev_depth = saved
@@ -556,17 +560,29 @@ RE_END = re.compile(r"(\S?)([ \t]{0,40})((?:끝[ \t]{0,3})+)\.?[ \t]{0,40}(?=\r?
 CLOSING_CUES = re.compile(r"^\s*(수신자|기안자|검토자|협조자|결재|시행\s|접수\s|우\s*\d|전화|전송|/|공개|비공개|부분공개)")
 RE_END_DUP_BEFORE = re.compile(r"끝[ \t]{0,3}\.[ \t]{0,3}$")  # '끝. 끝.'의 앞쪽 '끝.'
 END_DUP_WINDOW = 10
-END_DUP_MAX = 5
 # 발신명의: '○○시장', '행정안전부장관', '△△초등학교장 (직인생략)'처럼 직위·기관 이름만 있는 짧은 줄
 RE_SENDER = re.compile(
     r"^[가-힣○◯〇ㅇ△□·ㆍ]{2,30}?(장|장관|교육감|군수|지사|대표|대표이사|총재|위원회)"
     r"(?:[(\[]?(?:직인생략|직인|관인생략|관인|인)[)\]]?)?$"
     r"|^[(\[]?(?:직인생략|직인|관인생략|관인)[)\]]?$")  # 직인 표시만 있는 줄
+RE_SEAL_ONLY = re.compile(r"^[(\[]?(?:직인생략|직인|관인생략|관인)[)\]]?$")
 SENDER_MAX_LINES = 3
+TAIL_MAX_LINES = 6  # 끝 표시 뒤에 올 수 있는 줄(발신명의·수신자·문의처 등)
+TAIL_MAX_CHARS = 40
+RE_SENTENCE_END = re.compile(r"다\.\s*$")
 
 
-def _sender_line(line: str) -> bool:
-    return bool(RE_SENDER.match(re.sub(r"[ \t]+", "", line)))  # '○ ○ 군 수'처럼 띄어 쓴 이름도
+def _sender_at(lines: list[str], i: int) -> bool:
+    """i번째 줄이 발신명의인지: 직인 표시만 있는 줄이거나, 바로 앞이 빈 줄이고 직위·기관 이름만 있는 줄.
+    '장소 시청 대회의장'처럼 띄어 쓴 다른 낱말이 앞에 붙은 줄은 본문이다."""
+    line = lines[i].strip()
+    joined = re.sub(r"\s+", "", line)
+    if RE_SEAL_ONLY.match(joined):
+        return True
+    toks = line.split()
+    if len(toks) > 2 and not all(len(t) == 1 for t in toks):
+        return False
+    return i > 0 and not lines[i - 1].strip() and bool(RE_SENDER.match(joined))
 
 
 def _body_last_line(lines: list[str]) -> int | None:
@@ -582,7 +598,7 @@ def _body_last_line(lines: list[str]) -> int | None:
     # 본문 뒤에 붙은 발신명의('○○시장')는 본문이 아니다: 앞에 본문 줄이 남아 있을 때만 건너뛴다.
     last = body_last
     for _ in range(SENDER_MAX_LINES):
-        if not _sender_line(lines[last]):
+        if not _sender_at(lines, last):
             break
         prev = next((j for j in range(last - 1, -1, -1) if lines[j].strip()), None)
         if prev is None:
@@ -591,43 +607,57 @@ def _body_last_line(lines: list[str]) -> int | None:
     return last
 
 
+def _end_mark_with_tail(text: str, starts: list[int], lines: list[str], marks: list[re.Match]) -> re.Match | None:
+    """온점까지 찍은 '끝.'으로 끝나는 줄이 있고, 그 뒤가 발신명의·수신자·문의처 같은 짧은 줄 몇 개뿐이면 그 '끝.'이 끝 표시다
+    (끝맺음 줄의 모양을 다 알 수 없으므로: 6줄 이하, 줄마다 40자 이하, '…다.'로 끝나는 문장이 아닐 것)."""
+    for m in reversed(marks):
+        if "." not in text[m.end(3):m.end()]:
+            continue
+        tail = [ln.strip() for ln in lines[_line_of(starts, m.start()):] if ln.strip()][:TAIL_MAX_LINES + 1]
+        if len(tail) <= TAIL_MAX_LINES and all(len(t) <= TAIL_MAX_CHARS and not RE_SENTENCE_END.search(t) for t in tail):
+            return m
+        return None  # 마지막 '끝.'만 본다
+    return None
+
+
 def check_end(text: str, starts: list[int], kind: str) -> list[Finding]:
     if kind != "공문":
         return []
     out = []
-    found = False
     lines = text.split("\n")
     body_last = _body_last_line(lines)
-    for m in RE_END.finditer(text):
-        if m.group(1) == "" and m.start() > 0 and text[m.start() - 1] not in "\n":
-            continue
-        if body_last is not None and _line_of(starts, m.start()) - 1 != body_last:
-            continue  # 중간 줄의 '회의 끝'은 끝 표시가 아님: 본문 마지막 줄만 본다
-        found = True
+    # 줄 끝의 '끝' 가운데 앞 글자에 붙어 시작한 것만(앞이 줄 첫머리·공백이 아닌데 낱말 중간에서 시작한 것은 뺀다)
+    marks = [m for m in RE_END.finditer(text)
+             if not (m.group(1) == "" and m.start() > 0 and not text[m.start() - 1].isspace())]
+    mark = _end_mark_with_tail(text, starts, lines, marks)
+    if mark is None:
+        # 온점 없는 '끝'이나 뒤에 긴 글이 이어지는 경우: 본문 마지막 줄의 것만 끝 표시로 본다(중간 줄의 '회의 끝'은 아님)
+        mark = next((m for m in marks if body_last is None or _line_of(starts, m.start()) - 1 == body_last), None)
+    if mark is not None:
+        m = mark
         line_start = starts[_line_of(starts, m.start()) - 1]
         s0 = m.start(3)
-        for _ in range(END_DUP_MAX):  # '끝. 끝.'처럼 온점을 찍고 되풀이한 끝(짧은 창만 보아 긴 줄에서도 빠르게)
+        while s0 > line_start:  # '끝. 끝.'처럼 온점을 찍고 되풀이한 끝(짧은 창만 보아 긴 줄에서도 빠르게)
             lo = max(line_start, s0 - END_DUP_WINDOW)
             d = RE_END_DUP_BEFORE.search(text[lo:s0])
             if not d:
                 break
             s0 = lo + d.start()
-        dup = s0 < m.start(3)
-        if dup:
+        if s0 < m.start(3):
+            gap = "" if (s0 == line_start or text[s0 - 1].isspace()) else "  "  # 앞 글자에 붙어 있으면 띄어서
             out.append(Finding("END-02", _line_of(starts, m.start()), s0, m.end(), text[s0:m.end()].strip(),
-                               "끝.", HIGH, "“끝”이 두 번 적혀 있습니다. 한 번만 씁니다.", True))
+                               gap + "끝.", HIGH, "“끝”이 두 번 적혀 있습니다. 한 번만 씁니다.", True))
         elif m.group(3).count("끝") > 1:
             out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
                                m.group(1) + "  끝.", HIGH, "“끝”이 두 번 적혀 있습니다. 한 번만 씁니다.", True))
         elif m.group(1) and m.group(2) == "":
             out.append(Finding("END-02", _line_of(starts, m.start()), m.start(), m.end(), m.group(0).strip(),
                                m.group(1) + "  끝.", HIGH, "마지막 글자에서 한 글자 띄우고 “끝”을 씁니다.", True))
-    if not found:
-        if body_last is not None:
-            ln = lines[body_last]
-            pos = starts[body_last] + len(ln.rstrip())
-            out.append(Finding("END-01", body_last + 1, pos, pos, ln.strip()[-15:], "  끝.", MID,
-                               "본문(붙임 포함) 마지막 글자 뒤에 한 칸 띄우고 “끝.”을 붙입니다.", True))
+    elif body_last is not None:
+        ln = lines[body_last]
+        pos = starts[body_last] + len(ln.rstrip())
+        out.append(Finding("END-01", body_last + 1, pos, pos, ln.strip()[-15:], "  끝.", MID,
+                           "본문(붙임 포함) 마지막 글자 뒤에 한 칸 띄우고 “끝.”을 붙입니다.", True))
     return out
 
 
