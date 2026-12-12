@@ -232,3 +232,17 @@ def test_second_list_after_heading_is_not_renumbered(text: str) -> None:
 def test_repeated_end_mark_glued_to_text_is_fixed_in_one_pass() -> None:
     once = _fixed("1. 안내합니다.끝. 끝.")
     assert once == "1. 안내합니다.  끝." and _fixed(once) == once
+
+
+def test_end_mark_before_sender_and_approval_block_without_recipient_line() -> None:
+    text = ("1. 관련: 총무과-1234(2026. 12. 1.)\n2. 아래와 같이 안내합니다.\n\n붙임  계획서 1부.  끝.\n\n○○시장\n\n"
+            "주무관 김민수  팀장 이서연  과장 박준호\n협조자\n시행 총무과-5678 (2026. 12. 10.)  접수\n"
+            "우 12345 ○○시 중앙로 1 / www.example.go.kr\n전화 02-123-4567 / 전송 02-123-4568 / abc@korea.kr / 공개")
+    assert not _findings(text, "END-01") and _fixed(text) == text
+
+
+@pytest.mark.parametrize("tail", ["\u00a0", "\u3000", " \u00a0 ", "\u00a0\n"])
+def test_end_mark_followed_by_other_space_characters(tail: str) -> None:
+    text = "협조하여 주시기 바랍니다.  끝." + tail
+    once = _fixed(text)
+    assert once.count("끝") == 1 and _fixed(once) == once and not _findings(text, "END-01")

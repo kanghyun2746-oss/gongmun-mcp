@@ -355,3 +355,23 @@ def test_server_refuses_too_long_documents_in_korean():
     long_doc = "가" * (server.MAX_DOC_CHARS + 1)
     assert "너무 깁니다" in server.check_official_document(long_doc)["result_table_markdown"]
     assert "너무 깁니다" in server.fix_official_document(long_doc)["note"]
+
+
+# ---------------------------------------------------------------- 독립 심사 3차 재심(2026-12-12)
+def test_weekday_typo_does_not_push_the_date_to_a_far_year():
+    assert when("관리비는 12.31(금)까지 납부해 주세요.") == NONE  # 2027-12-31(금)은 385일 뒤 — 읽지 않는다
+    assert when("3.2(월)까지 제출") == "- 언제까지: 2026-03-02 (284일 전으로 보임 — 연도 확인)"
+    assert "2027-02-10" in other("미운영기간: 공휴일, 2/10(수)", "2026-12-02")
+
+
+def test_line_start_number_and_day_with_until_is_read_like_v014():
+    assert when("12. 18일까지 신청서를 제출해 주세요.") == "- 언제까지: 2026-12-18 (D-7, 연도가 없어 2026년으로 봄)"
+    assert when("1. 5일까지 납부하세요.") == "- 언제까지: 2027-01-05 (D-25, 연도가 없어 2027년으로 봄)"
+    assert "다른 날짜" not in card("3. 30일 이내에 이의신청을 할 수 있습니다.")
+
+
+def test_account_word_lines_with_a_real_phone_stay_contacts():
+    for ln in ["계좌 신고: 위택스 또는 세무과 042-611-2345", "입금 확인: 관리사무소 042-987-6543 (계좌 변경 시 연락)"]:
+        assert run(ln)["todo_card"]["contacts"] == [ln]
+    for ln in ["입금 계좌: 농협 790-1234-5678-90", "계좌 012-345-6789 (예금주 홍길동)", "납부계좌: 농협 301-0123-4567-89 예금주 한빛아파트"]:
+        assert run(ln)["todo_card"]["contacts"] == "못 찾음"

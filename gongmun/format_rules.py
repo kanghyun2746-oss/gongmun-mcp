@@ -556,7 +556,7 @@ def check_amounts(text: str, starts: list[int], kind: str) -> list[Finding]:
 
 
 # ---------------------------------------------------------------- 끝 · 붙임
-RE_END = re.compile(r"(\S?)([ \t]{0,40})((?:끝[ \t]{0,3})+)\.?[ \t]{0,40}(?=\r?$)", re.M)  # 공백 길이를 묶어 긴 공백에서 느려지지 않게
+RE_END = re.compile(r"(\S?)([ \t]{0,40})((?:끝[ \t]{0,3})+)\.?[ \t\u00a0\u3000]{0,40}(?=\r?$)", re.M)  # 공백 길이를 묶어 긴 공백에서 느려지지 않게
 CLOSING_CUES = re.compile(r"^\s*(수신자|기안자|검토자|협조자|결재|시행\s|접수\s|우\s*\d|전화|전송|/|공개|비공개|부분공개)")
 RE_END_DUP_BEFORE = re.compile(r"끝[ \t]{0,3}\.[ \t]{0,3}$")  # '끝. 끝.'의 앞쪽 '끝.'
 END_DUP_WINDOW = 10
@@ -567,8 +567,8 @@ RE_SENDER = re.compile(
     r"|^[(\[]?(?:직인생략|직인|관인생략|관인)[)\]]?$")  # 직인 표시만 있는 줄
 RE_SEAL_ONLY = re.compile(r"^[(\[]?(?:직인생략|직인|관인생략|관인)[)\]]?$")
 SENDER_MAX_LINES = 3
-TAIL_MAX_LINES = 6  # 끝 표시 뒤에 올 수 있는 줄(발신명의·수신자·문의처 등)
-TAIL_MAX_CHARS = 40
+TAIL_MAX_LINES = 12  # 끝 표시 뒤에 올 수 있는 줄(발신명의·수신자·문의처 등)
+TAIL_MAX_CHARS = 80
 RE_SENTENCE_END = re.compile(r"다\.\s*$")
 
 

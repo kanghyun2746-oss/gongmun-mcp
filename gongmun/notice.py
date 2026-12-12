@@ -55,13 +55,14 @@ _TM = r"(?:(?:오전|오후)?\s*\d{1,2}\s*(?:시(?:\s*\d{1,2}\s*분)?|:\d{2}))"
 RE_MD_BARE = re.compile(rf"(?<![\d.,/\-])(\d{{1,2}})\s*[./]\s*(\d{{1,2}})(?![\d./])\s*\(\s*([월화수목금토일])(?:요일)?\s*\)")
 LINE_CUE = re.compile(r"납기일|납기\s*[:：]|납기\s*내")  # 같은 줄의 날짜에만 쓰는 단서('납기 후'는 아님)
 WEEKDAYS = "월화수목금토일"
+WEEKDAY_YEAR_SPAN = 365
 BARE_DUE_AFTER = re.compile(rf"\s*{_WD}\s*{_TM}?\s*까지")
 BARE_DUE_BEFORE = re.compile(r"(?:납기일|납부\s*기한|기한|마감일?|납기\s*내(?:\s*금액)?|납기)\s*(?:은|는)?\s*[:：]?\s*\(?\s*$")
 FRACTION_AFTER = re.compile(rf"\s*{_WD}\s*(?:이상|이하|초과|미만|찬성)")
 RE_YY = re.compile(r"(?<![\d.'’vV])(?:['’](\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})(?!\d)\s*\.?"
                    r"|(\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.(?!\d))")
 YY_NOT_BEFORE = re.compile(r"(?:버전|version|ver\.?)\s*$", re.I)
-ITEM_DAYS = re.compile(r"\s*\d{1,2}\s*\.\s*\d{1,2}\s*일")  # 줄 첫머리 '3. 30일 이내' — 항목 번호 + N일
+ITEM_DAYS = re.compile(r"\s*\d{1,2}\s*\.\s*\d{1,2}\s*일\s*(?:이내|내에|안에|간|동안|이상|전|후|마다)")  # 줄 첫머리 '3. 30일 이내' — 항목 번호 + N일
 RE_YY_KO = re.compile(r"(?<!\d)['’]?(\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
 RE_MONTH_END = re.compile(r"(?:(?<!\d)((?:19|20)\d{2})\s*년\s*)?(?:(?<!\d)(\d{1,2})\s*월|(이달|이번\s*달))\s*말일?(?=\s*까지)")
 YEAR_WORD = re.compile(r"(내년|명년|다음\s*해|올해|금년|작년|지난해)\s*$")
@@ -73,6 +74,8 @@ TIME_TAIL = re.compile(r"\s*(?:오전|오후|낮|밤|저녁)?\s*\d{1,2}\s*(?::\d
 OPEN_RANGE = re.compile(rf"\s*(?:\([^)\n]{{1,15}}\))?\s*{_TM}?\s*[~～∼]\s*(?=[가-힣])")
 # 문의처: 전화번호 꼴만. 계좌·전자납부·고시·문서 번호 줄은 뺀다.
 NOT_CONTACT = re.compile(r"계좌|예금주|전자\s*납부\s*번호")  # 이 줄의 숫자 묶음은 전화번호가 아님
+ACCOUNT_BEFORE = re.compile(r"(?:농협|국민|신한|우리|하나|기업|우체국|새마을(?:금고)?|수협|신협|카카오(?:뱅크)?|토스(?:뱅크)?|케이(?:뱅크)?"
+                            r"|은행|부산|대구|경남|광주|전북|제주|산업|씨티|SC제일|계좌(?:번호)?)\s*[:：]?\s*$")
 REF_NUMBER = re.compile(r"사업자\s*등록\s*번호|고시\s*제|문서\s*번호|납부\s*번호|고지\s*번호|관리\s*번호")
 STRICT_PHONE = re.compile(r"(?<![\d\-])(?:0\d{1,2}-\d{3,4}-\d{4}|\(0\d{1,2}\)\s*\d{3,4}-\d{4}|1[5689]\d{2}-\d{4})(?![\d\-])")
 MAX_CHARS = 100_000
@@ -129,8 +132,10 @@ def _has_phone(line: str) -> bool:
 def _is_contact(line: str) -> bool:
     if CONTACT_CUE.search(line):
         return True  # '문의 126'처럼 단서가 있는 줄은 그대로 싣는다
-    if NOT_CONTACT.search(line) or not _phones(line):
+    if not _phones(line):
         return False
+    if NOT_CONTACT.search(line):  # 계좌 줄이라도 계좌번호가 아닌 전화번호 꼴이 있으면 문의처
+        return any(not ACCOUNT_BEFORE.search(line[max(0, m.start() - 10):m.start()]) for m in STRICT_PHONE.finditer(line))
     return not REF_NUMBER.search(line) or bool(STRICT_PHONE.search(line))
 
 
@@ -240,7 +245,8 @@ def _yearless(line: str, start: int, base: dt.date, month: int, day: int) -> dt.
 def _weekday_year(base: dt.date, month: int, day: int, weekday: str) -> dt.date | None:
     """요일이 붙은 연도 없는 날짜: 기준 연도 -1~+1 중 요일이 맞는 해(여럿이면 기준일에 가장 가까운 날). 없으면 None."""
     want = WEEKDAYS.index(weekday)
-    cands = [d for y in range(base.year - 1, base.year + 2) if (d := real_date(y, month, day)) and d.weekday() == want]
+    cands = [d for y in range(base.year - 1, base.year + 2) if (d := real_date(y, month, day)) and d.weekday() == want
+             and abs((d - base).days) <= WEEKDAY_YEAR_SPAN]  # 요일 오타를 믿고 먼 해로 넘기지 않는다
     return min(cands, key=lambda d: (abs((d - base).days), d < base)) if cands else None
 
 
